@@ -93,3 +93,26 @@ test('clinical collections stay locked', async () => {
   await assertFails(getDoc(doc(db, 'sessions', 'session-01')));
   await assertFails(setDoc(doc(db, 'patients', 'patient-123'), {name: 'No'}));
 });
+
+
+test('patient cannot select an unverified therapist', async () => {
+  const p = patient();
+  await assertSucceeds(setDoc(doc(p, 'users', 'patient-123'), registration('patient-123', 'Ana Ruiz')));
+  await assertFails(setDoc(link(p, 'patient-123', 'attacker-123'), {
+    patientUid: 'patient-123', therapistUid: 'attacker-123', status: 'PENDING',
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }));
+});
+
+test('approved links cannot be elevated or edited by either party', async () => {
+  const p = patient(), t = professional();
+  await assertSucceeds(setDoc(doc(p, 'users', 'patient-123'), registration('patient-123', 'Ana Ruiz')));
+  await assertSucceeds(setDoc(link(p), {
+    patientUid: 'patient-123', therapistUid: 'physio-123', status: 'PENDING',
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }));
+  await assertFails(updateDoc(link(attacker()), {status: 'ACTIVE', updatedAt: serverTimestamp()}));
+  await assertSucceeds(updateDoc(link(t), {status: 'ACTIVE', updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(link(t), {status: 'PENDING', updatedAt: serverTimestamp()}));
+  await assertFails(updateDoc(link(t), {therapistUid: 'attacker-123', updatedAt: serverTimestamp()}));
+});
