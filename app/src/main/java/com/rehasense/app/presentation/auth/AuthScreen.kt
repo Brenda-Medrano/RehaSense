@@ -21,6 +21,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import com.rehasense.app.presentation.profile.CloudProfileScreen
+import com.rehasense.app.presentation.profile.CloudProfileViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,8 +42,11 @@ private val DarkBlue = Color(0xFF153A5A)
 private val PaleBlue = Color(0xFFEAF6FC)
 
 @Composable
-fun AuthScreen(viewModel: AuthViewModel) {
+fun AuthScreen(viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel) {
     val ui by viewModel.state.collectAsState()
+    LaunchedEffect(ui.currentUser?.uid) {
+        profileViewModel.bindUser(ui.currentUser?.uid)
+    }
 
     Column(
         modifier = Modifier
@@ -64,26 +70,14 @@ fun AuthScreen(viewModel: AuthViewModel) {
                 CircularProgressIndicator()
                 Text("Comprobando tu sesión…")
             } else if (ui.currentUser != null) {
-                SessionContent(ui, onSignOut = viewModel::signOut)
+                CloudProfileScreen(
+                    uid = ui.currentUser!!.uid,
+                    email = ui.currentUser!!.email,
+                    viewModel = profileViewModel,
+                    onSignOut = viewModel::signOut
+                )
             } else {
                 AuthenticationForm(ui, viewModel)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionContent(ui: AuthUiState, onSignOut: () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = PaleBlue)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Sesión iniciada", fontWeight = FontWeight.Bold, color = DarkBlue,
-                style = MaterialTheme.typography.titleLarge)
-            Text(ui.currentUser?.email ?: "Correo no disponible")
-            Text("Iniciaste sesión con Firebase Authentication. Tu correo podría no estar verificado y todavía no tienes un perfil clínico autorizado. No se habilita el acceso a pacientes en este parche.")
-            if (ui.notice != null) Text(ui.notice, color = DarkBlue)
-            if (ui.error != null) Text(ui.error, color = MaterialTheme.colorScheme.error)
-            Button(onClick = onSignOut, enabled = !ui.isBusy, modifier = Modifier.fillMaxWidth()) {
-                Text("Cerrar sesión")
             }
         }
     }

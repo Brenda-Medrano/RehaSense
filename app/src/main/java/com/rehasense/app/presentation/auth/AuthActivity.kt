@@ -10,14 +10,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.rehasense.app.data.remote.firebase.FirebaseModule
 import com.rehasense.app.domain.repository.AuthRepository
+import com.rehasense.app.domain.repository.CloudProfileRepository
+import com.rehasense.app.presentation.profile.CloudProfileViewModel
 
 /** Entrada de autenticación de la Etapa 2; el flujo Room de la Etapa 1 no se elimina. */
 class AuthActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val repository = FirebaseModule.fromDefaultApp().authRepository
-        val factory = AuthViewModelFactory(repository)
+        val module = FirebaseModule.fromDefaultApp()
+        val factory = AuthViewModelFactory(module.authRepository)
         val viewModel = ViewModelProvider(this, factory)[AuthViewModel::class.java]
+        val profileFactory = CloudProfileViewModelFactory(module.profileRepository)
+        val profileViewModel = ViewModelProvider(this, profileFactory)[CloudProfileViewModel::class.java]
 
         setContent {
             MaterialTheme(
@@ -28,7 +32,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel)
+                AuthScreen(viewModel, profileViewModel)
             }
         }
     }
@@ -43,5 +47,17 @@ private class AuthViewModelFactory(
         }
         @Suppress("UNCHECKED_CAST")
         return AuthViewModel(repository) as T
+    }
+}
+
+private class CloudProfileViewModelFactory(
+    private val repository: CloudProfileRepository
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(CloudProfileViewModel::class.java)) {
+            "ViewModel desconocido: ${modelClass.name}"
+        }
+        @Suppress("UNCHECKED_CAST")
+        return CloudProfileViewModel(repository) as T
     }
 }
