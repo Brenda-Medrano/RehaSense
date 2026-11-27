@@ -1,5 +1,6 @@
 package com.rehasense.app.data.remote.firebase
 
+import com.rehasense.app.domain.model.CloudProfileStatus
 import com.rehasense.app.domain.model.CloudUserProfile
 import com.rehasense.app.domain.model.CloudUserRole
 import com.rehasense.app.domain.model.CloudUserSnapshot
@@ -19,8 +20,14 @@ internal object FirestoreUserMapper {
         val role = CloudUserRole.entries.firstOrNull { it.name == roleName }
             ?: throw IllegalArgumentException("Rol de perfil desconocido")
 
+        // Older local test fixtures have no status; they are never treated as verified.
+        val status = when (fields["status"]) {
+            "VERIFIED" -> CloudProfileStatus.VERIFIED
+            else -> CloudProfileStatus.ACTIVE
+        }
+
         return CloudUserSnapshot(
-            profile = CloudUserProfile(uid, displayName, role),
+            profile = CloudUserProfile(uid, displayName, role, status),
             fromCache = fromCache,
             hasPendingWrites = hasPendingWrites
         )

@@ -6,10 +6,13 @@ enum class CloudUserRole {
     PHYSIOTHERAPIST
 }
 
+enum class CloudProfileStatus { ACTIVE, VERIFIED }
+
 data class CloudUserProfile(
     val uid: String,
     val displayName: String,
-    val role: CloudUserRole
+    val role: CloudUserRole,
+    val status: CloudProfileStatus = CloudProfileStatus.ACTIVE
 )
 
 /** El dato puede provenir de caché y contener escrituras aún no confirmadas. */
