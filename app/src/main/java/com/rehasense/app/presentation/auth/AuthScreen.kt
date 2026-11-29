@@ -22,7 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import com.rehasense.app.presentation.profile.CloudProfileScreen
+import com.rehasense.app.presentation.home.ProtectedDashboard
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +48,13 @@ fun AuthScreen(viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel
         profileViewModel.bindUser(ui.currentUser?.uid)
     }
 
+    // Authenticated users use the role-guarded navigator, not the public form layout.
+    if (ui.isSessionReady && ui.currentUser != null) {
+        val user = ui.currentUser!!
+        ProtectedDashboard(user.uid, user.email, profileViewModel, viewModel::signOut)
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -69,13 +76,6 @@ fun AuthScreen(viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel
             if (!ui.isSessionReady) {
                 CircularProgressIndicator()
                 Text("Comprobando tu sesión…")
-            } else if (ui.currentUser != null) {
-                CloudProfileScreen(
-                    uid = ui.currentUser!!.uid,
-                    email = ui.currentUser!!.email,
-                    viewModel = profileViewModel,
-                    onSignOut = viewModel::signOut
-                )
             } else {
                 AuthenticationForm(ui, viewModel)
             }
