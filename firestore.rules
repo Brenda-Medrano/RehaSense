@@ -102,7 +102,20 @@ service cloud.firestore {
         && request.query.limit <= 50;
     }
 
-    // No access to clinical records, exercises, programs or sessions yet.
+    // P07: curated, published educational exercise catalogue only.
+    // No client is allowed to create, modify or publish exercises.
+    match /exercises/{exerciseId} {
+      allow get: if signedIn()
+        && (activePatient(request.auth.uid) || verifiedTherapist(request.auth.uid))
+        && resource.data.status == 'PUBLISHED';
+      allow list: if signedIn()
+        && (activePatient(request.auth.uid) || verifiedTherapist(request.auth.uid))
+        && resource.data.status == 'PUBLISHED'
+        && request.query.limit <= 50;
+      allow create, update, delete: if false;
+    }
+
+    // Patient clinical records, programs and sessions are still blocked.
     match /{document=**} { allow read, write: if false; }
   }
 }
