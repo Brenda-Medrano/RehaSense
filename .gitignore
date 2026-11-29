@@ -16,3 +16,12 @@ local.properties
 
 # Firebase Android config: local file (not committed)
 /app/google-services.json
+
+# Dependencias de Node.js
+node_modules/
+
+# Logs del emulador Firebase
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
