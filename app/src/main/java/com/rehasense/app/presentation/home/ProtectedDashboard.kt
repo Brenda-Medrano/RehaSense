@@ -37,6 +37,8 @@ import com.rehasense.app.presentation.patients.PatientDirectoryScreen
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import com.rehasense.app.presentation.exercises.ExerciseCatalogScreen
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
+import com.rehasense.app.presentation.programs.RehabProgramsScreen
+import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 
 private val DeepBlue = Color(0xFF153A5A)
 private val LightBlue = Color(0xFFEAF6FC)
@@ -44,12 +46,14 @@ private const val HOME = "home"
 private const val PROFILE = "profile"
 private const val PATIENTS = "patients"
 private const val EXERCISES = "exercises"
+private const val PROGRAMS = "programs"
 private const val SETTINGS = "settings"
 
 private data class Tab(val route: String, val label: String, val symbol: String)
 private val basicTabs = listOf(
     Tab(HOME, "Inicio", "I"),
     Tab(EXERCISES, "Ejercicios", "E"),
+    Tab(PROGRAMS, "Programas", "Pr"),
     Tab(PROFILE, "Perfil", "P"),
     Tab(SETTINGS, "Ajustes", "A")
 )
@@ -57,6 +61,7 @@ private val professionalTabs = listOf(
     Tab(HOME, "Inicio", "I"),
     Tab(PATIENTS, "Pacientes", "Pa"),
     Tab(EXERCISES, "Ejercicios", "E"),
+    Tab(PROGRAMS, "Programas", "Pr"),
     Tab(PROFILE, "Perfil", "Pe"),
     Tab(SETTINGS, "Ajustes", "A")
 )
@@ -69,6 +74,7 @@ fun ProtectedDashboard(
     profileViewModel: CloudProfileViewModel,
     patientDirectoryViewModel: PatientDirectoryViewModel,
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
+    rehabProgramsViewModel: RehabProgramsViewModel,
     onSignOut: () -> Unit
 ) {
     val state by profileViewModel.state.collectAsState()
@@ -105,7 +111,7 @@ fun ProtectedDashboard(
         ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
             // A different UID or role creates a fresh graph, without a previous back stack.
             key(uid, access) {
-                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, onSignOut)
+                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, onSignOut)
             }
         }
     }
@@ -143,6 +149,7 @@ private fun RoleNavHost(
     profileViewModel: CloudProfileViewModel,
     patientDirectoryViewModel: PatientDirectoryViewModel,
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
+    rehabProgramsViewModel: RehabProgramsViewModel,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -200,6 +207,11 @@ private fun RoleNavHost(
                     StatusPage(message = "Necesitas un perfil confirmado para acceder al catálogo.")
                 }
             }
+            composable(PROGRAMS) {
+                RehabProgramsScreen(
+                    uid, access == ProfileAccess.PHYSIOTHERAPIST, rehabProgramsViewModel
+                )
+            }
             composable(PROFILE) {
                 Column(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -240,7 +252,7 @@ private fun DashboardHome(
                             "Puedes consultar pacientes con consentimiento activo. Los datos clínicos siguen bloqueados."
                     else
                         "Tu perfil de paciente fue confirmado en el servidor. " +
-                            "Los programas e historial se incorporarán en los siguientes parches."
+                            "Puedes consultar programas asignados; el historial se incorporará posteriormente."
                 )
                 Button(onClick = onProfile, modifier = Modifier.fillMaxWidth()) {
                     Text(if (isTherapist) "Gestionar solicitudes y perfil" else "Ver perfil y vinculaciones")
@@ -253,7 +265,7 @@ private fun DashboardHome(
                 TextButton(onClick = onRefresh) { Text("Actualizar permisos del servidor") }
             }
         }
-        Text("No hay datos clínicos disponibles en este módulo.",
+        Text("No se muestran diagnósticos, sesiones ni datos de sensores en este módulo.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

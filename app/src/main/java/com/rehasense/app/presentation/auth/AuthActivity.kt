@@ -13,6 +13,8 @@ import com.rehasense.app.domain.repository.AuthRepository
 import com.rehasense.app.domain.repository.CloudProfileRepository
 import com.rehasense.app.domain.repository.PatientDirectoryRepository
 import com.rehasense.app.domain.repository.ExerciseCatalogRepository
+import com.rehasense.app.domain.repository.RehabProgramRepository
+import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
@@ -33,6 +35,11 @@ class AuthActivity : ComponentActivity() {
         val exercisesFactory = ExerciseCatalogViewModelFactory(module.exerciseCatalogRepository)
         val exercisesViewModel = ViewModelProvider(this, exercisesFactory)[ExerciseCatalogViewModel::class.java]
 
+        val programsFactory = RehabProgramsViewModelFactory(
+            module.rehabProgramRepository, module.patientDirectoryRepository, module.exerciseCatalogRepository
+        )
+        val programsViewModel = ViewModelProvider(this, programsFactory)[RehabProgramsViewModel::class.java]
+
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -42,7 +49,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel)
+                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel, programsViewModel)
             }
         }
     }
@@ -93,5 +100,17 @@ private class ExerciseCatalogViewModelFactory(
         }
         @Suppress("UNCHECKED_CAST")
         return ExerciseCatalogViewModel(repository) as T
+    }
+}
+
+private class RehabProgramsViewModelFactory(
+    private val programs: RehabProgramRepository,
+    private val directory: PatientDirectoryRepository,
+    private val exercises: ExerciseCatalogRepository
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(RehabProgramsViewModel::class.java))
+        @Suppress("UNCHECKED_CAST")
+        return RehabProgramsViewModel(programs, directory, exercises) as T
     }
 }

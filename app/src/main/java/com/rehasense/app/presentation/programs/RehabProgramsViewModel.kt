@@ -48,7 +48,7 @@ class RehabProgramsViewModel(
             try {
                 val patientList = if (isTherapist) withTimeout(20000) { directory.listLinkedPatients() } else emptyList()
                 val selected = if (isTherapist) patientList.firstOrNull()?.patientUid else uid
-                val catalogue = if (isTherapist) withTimeout(20000) { exercises.listPublished() } else emptyList()
+                val catalogue = withTimeout(20000) { exercises.listPublished() }
                 val result = if (selected != null) withTimeout(20000) { programs.listForPatient(selected) } else emptyList()
                 if (currentUid == uid) mutable.value = RehabProgramsUiState(
                     loadedUid = uid, therapist = isTherapist, isLoaded = true,
