@@ -1,9 +1,97 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Patch 01: all client reads and writes denied by default.
-    match /{document=**} {
-      allow read, write: if false;
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
     }
+    function carePath(patientUid, therapistUid) {
+      return /databases/$(database)/documents/care_links/$(patientUid)/therapists/$(therapistUid);
+    }
+    function validName(name) {
+      return name is string && name.size() >= 2 && name.size() <= 70;
+    }
+    function verifiedTherapist(uid) {
+      return signedIn() && exists(userPath(uid))
+        && get(userPath(uid)).data.role == 'PHYSIOTHERAPIST'
+        && get(userPath(uid)).data.status == 'VERIFIED';
+    }
+    function activePatient(uid) {
+      return signedIn() && exists(userPath(uid))
+        && get(userPath(uid)).data.role == 'PATIENT'
+        && get(userPath(uid)).data.status == 'ACTIVE';
+    }
+    function activeLink(patientUid, therapistUid) {
+      return exists(carePath(patientUid, therapistUid))
+        && get(carePath(patientUid, therapistUid)).data.status == 'ACTIVE';
+    }
+
+    match /users/{uid} {
+      // A verified therapist can see the *basic* user profile of a consenting patient.
+      // Do not put medical or sensitive information in users documents.
+      allow get: if owner(uid) ||
+        (signedIn() && verifiedTherapist(request.auth.uid)
+           && activeLink(uid, request.auth.uid));
+      allow list: if false;
+      allow create: if owner(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && validName(request.resource.data.displayName)
+        && request.resource.data.role == 'PATIENT'
+        && request.resource.data.status == 'ACTIVE'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      // Neither role nor verification may be changed by a mobile client.
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+        && validName(request.resource.data.displayName)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /professional_requests/{uid} {
+      allow get: if owner(uid);
+      allow list: if false;
+      allow create: if owner(uid) && activePatient(uid)
+        && request.resource.data.keys().hasOnly(['uid', 'licenseNumber', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'licenseNumber', 'status', 'createdAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.licenseNumber is string
+        && request.resource.data.licenseNumber.size() >= 3
+        && request.resource.data.licenseNumber.size() <= 60
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /care_links/{patientUid}/therapists/{therapistUid} {
+      allow get: if owner(patientUid) ||
+        (owner(therapistUid) && verifiedTherapist(therapistUid));
+      // Patients may list only their own subcollection; professionals use direct get.
+      allow list: if owner(patientUid);
+      allow create: if owner(patientUid) && activePatient(patientUid)
+        && verifiedTherapist(therapistUid) && patientUid != therapistUid
+        && request.resource.data.keys().hasOnly(['patientUid', 'therapistUid', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['patientUid', 'therapistUid', 'status', 'createdAt', 'updatedAt'])
+        && request.resource.data.patientUid == patientUid
+        && request.resource.data.therapistUid == therapistUid
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if owner(therapistUid) && verifiedTherapist(therapistUid)
+        && resource.data.patientUid == patientUid
+        && resource.data.therapistUid == therapistUid
+        && resource.data.status == 'PENDING'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['ACTIVE', 'DECLINED']
+        && request.resource.data.updatedAt == request.time;
+      // The patient can revoke consent even after approval.
+      allow delete: if owner(patientUid);
+    }
+
+    // No access to clinical records, exercises, programs or sessions yet.
+    match /{document=**} { allow read, write: if false; }
   }
 }
