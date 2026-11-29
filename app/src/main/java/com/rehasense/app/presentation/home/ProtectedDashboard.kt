@@ -39,6 +39,8 @@ import com.rehasense.app.presentation.exercises.ExerciseCatalogScreen
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.programs.RehabProgramsScreen
 import com.rehasense.app.presentation.programs.RehabProgramsViewModel
+import com.rehasense.app.presentation.sessions.SessionHistoryViewModel
+import com.rehasense.app.presentation.sessions.SessionHistoryScreen
 
 private val DeepBlue = Color(0xFF153A5A)
 private val LightBlue = Color(0xFFEAF6FC)
@@ -47,6 +49,7 @@ private const val PROFILE = "profile"
 private const val PATIENTS = "patients"
 private const val EXERCISES = "exercises"
 private const val PROGRAMS = "programs"
+private const val SESSIONS = "sessions"
 private const val SETTINGS = "settings"
 
 private data class Tab(val route: String, val label: String, val symbol: String)
@@ -75,6 +78,7 @@ fun ProtectedDashboard(
     patientDirectoryViewModel: PatientDirectoryViewModel,
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
     rehabProgramsViewModel: RehabProgramsViewModel,
+    sessionHistoryViewModel: SessionHistoryViewModel,
     onSignOut: () -> Unit
 ) {
     val state by profileViewModel.state.collectAsState()
@@ -111,7 +115,7 @@ fun ProtectedDashboard(
         ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
             // A different UID or role creates a fresh graph, without a previous back stack.
             key(uid, access) {
-                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, onSignOut)
+                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, sessionHistoryViewModel, onSignOut)
             }
         }
     }
@@ -150,6 +154,7 @@ private fun RoleNavHost(
     patientDirectoryViewModel: PatientDirectoryViewModel,
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
     rehabProgramsViewModel: RehabProgramsViewModel,
+    sessionHistoryViewModel: SessionHistoryViewModel,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -188,6 +193,7 @@ private fun RoleNavHost(
                     isTherapist = access == ProfileAccess.PHYSIOTHERAPIST,
                     onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
                     onRefresh = profileViewModel::refresh,
+                    onSessions = { navController.navigate(SESSIONS) { launchSingleTop = true } },
                     onPatients = { if (access == ProfileAccess.PHYSIOTHERAPIST) {
                         navController.navigate(PATIENTS) { launchSingleTop = true }
                     } }
@@ -212,6 +218,14 @@ private fun RoleNavHost(
                     uid, access == ProfileAccess.PHYSIOTHERAPIST, rehabProgramsViewModel
                 )
             }
+            composable(SESSIONS) {
+                SessionHistoryScreen(
+                    uid = uid,
+                    therapist = access == ProfileAccess.PHYSIOTHERAPIST,
+                    viewModel = sessionHistoryViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(PROFILE) {
                 Column(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -232,6 +246,7 @@ private fun DashboardHome(
     isTherapist: Boolean,
     onProfile: () -> Unit,
     onRefresh: () -> Unit,
+    onSessions: () -> Unit,
     onPatients: () -> Unit
 ) {
     Column(
@@ -252,7 +267,7 @@ private fun DashboardHome(
                             "Puedes consultar pacientes con consentimiento activo. Los datos clínicos siguen bloqueados."
                     else
                         "Tu perfil de paciente fue confirmado en el servidor. " +
-                            "Puedes consultar programas asignados; el historial se incorporará posteriormente."
+                            "Puedes consultar tus programas y registrar sesiones realizadas."
                 )
                 Button(onClick = onProfile, modifier = Modifier.fillMaxWidth()) {
                     Text(if (isTherapist) "Gestionar solicitudes y perfil" else "Ver perfil y vinculaciones")
@@ -262,10 +277,13 @@ private fun DashboardHome(
                         Text("Consultar pacientes vinculados")
                     }
                 }
+                Button(onClick = onSessions, modifier = Modifier.fillMaxWidth()) {
+                    Text("Ver historial de sesiones")
+                }
                 TextButton(onClick = onRefresh) { Text("Actualizar permisos del servidor") }
             }
         }
-        Text("No se muestran diagnósticos, sesiones ni datos de sensores en este módulo.",
+        Text("No se muestran diagnósticos ni datos de sensores en este módulo.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

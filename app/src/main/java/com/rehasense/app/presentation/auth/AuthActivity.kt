@@ -14,6 +14,8 @@ import com.rehasense.app.domain.repository.CloudProfileRepository
 import com.rehasense.app.domain.repository.PatientDirectoryRepository
 import com.rehasense.app.domain.repository.ExerciseCatalogRepository
 import com.rehasense.app.domain.repository.RehabProgramRepository
+import com.rehasense.app.domain.repository.RehabSessionRepository
+import com.rehasense.app.presentation.sessions.SessionHistoryViewModel
 import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
@@ -40,6 +42,11 @@ class AuthActivity : ComponentActivity() {
         )
         val programsViewModel = ViewModelProvider(this, programsFactory)[RehabProgramsViewModel::class.java]
 
+        val sessionsFactory = SessionHistoryViewModelFactory(
+            module.rehabSessionRepository, module.rehabProgramRepository, module.patientDirectoryRepository
+        )
+        val sessionsViewModel = ViewModelProvider(this, sessionsFactory)[SessionHistoryViewModel::class.java]
+
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -49,7 +56,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel, programsViewModel)
+                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel, programsViewModel, sessionsViewModel)
             }
         }
     }
@@ -112,5 +119,17 @@ private class RehabProgramsViewModelFactory(
         require(modelClass.isAssignableFrom(RehabProgramsViewModel::class.java))
         @Suppress("UNCHECKED_CAST")
         return RehabProgramsViewModel(programs, directory, exercises) as T
+    }
+}
+
+private class SessionHistoryViewModelFactory(
+    private val sessions: RehabSessionRepository,
+    private val programs: RehabProgramRepository,
+    private val directory: PatientDirectoryRepository
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(SessionHistoryViewModel::class.java))
+        @Suppress("UNCHECKED_CAST")
+        return SessionHistoryViewModel(sessions, programs, directory) as T
     }
 }
