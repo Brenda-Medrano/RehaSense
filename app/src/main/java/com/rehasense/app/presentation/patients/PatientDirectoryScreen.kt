@@ -78,7 +78,7 @@ fun PatientDirectoryScreen(uid: String, viewModel: PatientDirectoryViewModel) {
                 if (filtered.isEmpty()) {
                     Text("No hay pacientes con consentimiento activo que coincidan con la búsqueda.")
                 } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(filtered, key = { it.patientUid }) { patient ->
                             Card {
                                 Row(
