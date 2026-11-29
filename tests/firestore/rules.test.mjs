@@ -327,3 +327,84 @@ test('P08 another verified therapist cannot view programs they did not assign', 
     where('status', '==', 'ACTIVE'), limit(30)
   )));
 });
+
+// P09: patient self-reported session completion, immutable and scoped by program.
+const session = (db, patientId = 'patient-123', programId = 'plan-1', sessionId = 'session-1') =>
+  doc(db, 'rehabilitation_programs', patientId, 'items', programId, 'sessions', sessionId);
+const sessionData = (patientId = 'patient-123', programId = 'plan-1', minutes = 25) => ({
+  patientUid: patientId, programId, durationMinutes: minutes,
+  status: 'COMPLETED', completedAt: serverTimestamp()
+});
+async function setupSessionCase() {
+  await setupProgramCase();
+  await assertSucceeds(setDoc(program(professional()), programData()));
+}
+const sessionHistory = (db, patientId = 'patient-123', programId = 'plan-1', max = 30) =>
+  query(collection(db, 'rehabilitation_programs', patientId, 'items', programId, 'sessions'),
+    limit(max));
+
+test('P09 patient can record completion and both authorized parties can see it', async () => {
+  await setupSessionCase();
+  const p = patient(), t = professional();
+  await assertSucceeds(setDoc(session(p), sessionData()));
+  const own = await assertSucceeds(getDocs(sessionHistory(p)));
+  assert.equal(own.size, 1);
+  assert.equal(own.docs[0].get('durationMinutes'), 25);
+  const clinician = await assertSucceeds(getDocs(sessionHistory(t)));
+  assert.equal(clinician.size, 1);
+});
+
+test('P09 clinician, outsider and anonymous users cannot forge session completion', async () => {
+  await setupSessionCase();
+  await assertFails(setDoc(session(professional()), sessionData()));
+  await assertFails(setDoc(session(attacker()), sessionData()));
+  const anonymous = env.unauthenticatedContext().firestore();
+  await assertFails(setDoc(session(anonymous), sessionData()));
+});
+
+test('P09 invalid durations, timestamps, status and extra medical fields are rejected', async () => {
+  await setupSessionCase();
+  const p = patient();
+  await assertFails(setDoc(session(p), sessionData('patient-123', 'plan-1', 0)));
+  await assertFails(setDoc(session(p), sessionData('patient-123', 'plan-1', 181)));
+  await assertFails(setDoc(session(p), {...sessionData(), completedAt: new Date(0)}));
+  await assertFails(setDoc(session(p), {...sessionData(), status: 'PENDING'}));
+  await assertFails(setDoc(session(p), {...sessionData(), diagnosis: 'No autorizado'}));
+  await assertFails(setDoc(session(p), sessionData('other-patient')));
+  await assertFails(setDoc(session(p, 'patient-123', 'other-program'), sessionData('patient-123', 'other-program')));
+});
+
+test('P09 sessions are immutable and collection history requires a bounded query', async () => {
+  await setupSessionCase();
+  await assertSucceeds(setDoc(session(patient()), sessionData()));
+  await assertFails(updateDoc(session(patient()), {durationMinutes: 55}));
+  await assertFails(deleteDoc(session(patient())));
+  await assertFails(getDocs(sessionHistory(patient(), 'patient-123', 'plan-1', 31)));
+  await assertFails(getDocs(sessionHistory(attacker())));
+});
+
+test('P09 revoked therapist loses history access while patient retains it', async () => {
+  await setupSessionCase();
+  await assertSucceeds(setDoc(session(patient()), sessionData()));
+  await assertSucceeds(deleteDoc(link(patient())));
+  await assertFails(getDoc(session(professional())));
+  await assertFails(getDocs(sessionHistory(professional())));
+  await assertSucceeds(getDoc(session(patient())));
+});
+
+test('P09 another linked therapist cannot read history of another assignment', async () => {
+  await setupSessionCase();
+  await assertSucceeds(setDoc(session(patient()), sessionData()));
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users', 'physio-2'), {
+      uid: 'physio-2', role: 'PHYSIOTHERAPIST', status: 'VERIFIED', displayName: 'Segundo'
+    });
+    await setDoc(link(db, 'patient-123', 'physio-2'), {
+      patientUid: 'patient-123', therapistUid: 'physio-2', status: 'ACTIVE'
+    });
+  });
+  const other = env.authenticatedContext('physio-2').firestore();
+  await assertFails(getDoc(session(other)));
+  await assertFails(getDocs(sessionHistory(other)));
+});
