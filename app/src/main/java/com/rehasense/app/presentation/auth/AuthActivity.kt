@@ -12,6 +12,8 @@ import com.rehasense.app.data.remote.firebase.FirebaseModule
 import com.rehasense.app.domain.repository.AuthRepository
 import com.rehasense.app.domain.repository.CloudProfileRepository
 import com.rehasense.app.domain.repository.PatientDirectoryRepository
+import com.rehasense.app.domain.repository.ExerciseCatalogRepository
+import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
 
@@ -28,6 +30,9 @@ class AuthActivity : ComponentActivity() {
         val directoryFactory = PatientDirectoryViewModelFactory(module.patientDirectoryRepository)
         val directoryViewModel = ViewModelProvider(this, directoryFactory)[PatientDirectoryViewModel::class.java]
 
+        val exercisesFactory = ExerciseCatalogViewModelFactory(module.exerciseCatalogRepository)
+        val exercisesViewModel = ViewModelProvider(this, exercisesFactory)[ExerciseCatalogViewModel::class.java]
+
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -37,7 +42,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel, profileViewModel, directoryViewModel)
+                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel)
             }
         }
     }
@@ -76,5 +81,17 @@ private class PatientDirectoryViewModelFactory(
         }
         @Suppress("UNCHECKED_CAST")
         return PatientDirectoryViewModel(repository) as T
+    }
+}
+
+private class ExerciseCatalogViewModelFactory(
+    private val repository: ExerciseCatalogRepository
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(ExerciseCatalogViewModel::class.java)) {
+            "ViewModel desconocido: ${modelClass.name}"
+        }
+        @Suppress("UNCHECKED_CAST")
+        return ExerciseCatalogViewModel(repository) as T
     }
 }

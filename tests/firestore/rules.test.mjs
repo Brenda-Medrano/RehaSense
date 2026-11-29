@@ -1,7 +1,8 @@
 import { before, after, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collectionGroup, query, where, limit, getDocs } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collection, collectionGroup, query, where, limit, getDocs } from 'firebase/firestore';
 
 const projectId = 'demo-rehasense-p04';
 let env;
@@ -174,4 +175,56 @@ test('revocation removes patient from professional directory', async () => {
   const afterRevoke = await assertSucceeds(getDocs(activePatientsQuery(professional())));
   if (!afterRevoke.empty) throw new Error('Revoked patient must disappear');
   await assertFails(getDoc(doc(professional(), 'users', 'patient-123')));
+});
+
+
+// P07: curated exercise catalogue is read-only for confirmed accounts.
+test('patient and verified therapist may list published exercise records only', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users', 'patient-123'), { uid: 'patient-123', displayName: 'Paciente', role: 'PATIENT', status: 'ACTIVE' });
+    await setDoc(doc(db, 'exercises', 'published-01'), {
+      title: 'Movilidad de hombros', category: 'Movilidad', description: 'Ejercicio general',
+      instructions: ['Paso 1'], estimatedMinutes: 5, status: 'PUBLISHED'
+    });
+    await setDoc(doc(db, 'exercises', 'draft-01'), {
+      title: 'Borrador', category: 'Otro', description: 'Oculto',
+      instructions: ['Paso 1'], estimatedMinutes: 5, status: 'DRAFT'
+    });
+  });
+  const pDb = patient();
+  const tDb = professional();
+  const publishedQuery = db => query(collection(db, 'exercises'), where('status', '==', 'PUBLISHED'), limit(50));
+  const patientDocs = await assertSucceeds(getDocs(publishedQuery(pDb)));
+  const therapistDocs = await assertSucceeds(getDocs(publishedQuery(tDb)));
+  assert.equal(patientDocs.size, 1);
+  assert.equal(therapistDocs.size, 1);
+  await assertSucceeds(getDoc(doc(pDb, 'exercises', 'published-01')));
+  await assertFails(getDoc(doc(pDb, 'exercises', 'draft-01')));
+});
+
+test('exercise catalogue refuses unauthorized readers and all mobile writes', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'exercises', 'published-01'), {
+      title: 'Movilidad', category: 'General', description: 'Descripción',
+      instructions: ['Paso 1'], estimatedMinutes: 5, status: 'PUBLISHED'
+    });
+  });
+  const published = db => doc(db, 'exercises', 'published-01');
+  await assertFails(getDoc(published(env.unauthenticatedContext().firestore())));
+  await assertFails(getDoc(published(attacker())));
+  await assertFails(setDoc(doc(professional(), 'exercises', 'new-exercise'), {status: 'PUBLISHED'}));
+  await assertFails(updateDoc(published(professional()), {title: 'Modificado'}));
+  await assertFails(deleteDoc(published(professional())));
+});
+
+test('exercise catalogue refuses unfiltered or unbounded collection queries', async () => {
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users', 'patient-123'), {
+      uid: 'patient-123', displayName: 'Paciente', role: 'PATIENT', status: 'ACTIVE'
+    });
+  });
+  await assertFails(getDocs(query(collection(patient(), 'exercises'), limit(50))));
+  await assertFails(getDocs(query(collection(patient(), 'exercises'), where('status', '==', 'PUBLISHED'))));
+  await assertFails(getDocs(query(collection(patient(), 'exercises'), where('status', '==', 'PUBLISHED'), limit(51))));
 });

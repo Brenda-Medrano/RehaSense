@@ -35,23 +35,28 @@ import com.rehasense.app.presentation.profile.CloudProfileScreen
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
 import com.rehasense.app.presentation.patients.PatientDirectoryScreen
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
+import com.rehasense.app.presentation.exercises.ExerciseCatalogScreen
+import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 
 private val DeepBlue = Color(0xFF153A5A)
 private val LightBlue = Color(0xFFEAF6FC)
 private const val HOME = "home"
 private const val PROFILE = "profile"
 private const val PATIENTS = "patients"
+private const val EXERCISES = "exercises"
 private const val SETTINGS = "settings"
 
 private data class Tab(val route: String, val label: String, val symbol: String)
 private val basicTabs = listOf(
     Tab(HOME, "Inicio", "I"),
+    Tab(EXERCISES, "Ejercicios", "E"),
     Tab(PROFILE, "Perfil", "P"),
     Tab(SETTINGS, "Ajustes", "A")
 )
 private val professionalTabs = listOf(
     Tab(HOME, "Inicio", "I"),
     Tab(PATIENTS, "Pacientes", "Pa"),
+    Tab(EXERCISES, "Ejercicios", "E"),
     Tab(PROFILE, "Perfil", "Pe"),
     Tab(SETTINGS, "Ajustes", "A")
 )
@@ -63,6 +68,7 @@ fun ProtectedDashboard(
     email: String?,
     profileViewModel: CloudProfileViewModel,
     patientDirectoryViewModel: PatientDirectoryViewModel,
+    exerciseCatalogViewModel: ExerciseCatalogViewModel,
     onSignOut: () -> Unit
 ) {
     val state by profileViewModel.state.collectAsState()
@@ -99,7 +105,7 @@ fun ProtectedDashboard(
         ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
             // A different UID or role creates a fresh graph, without a previous back stack.
             key(uid, access) {
-                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, onSignOut)
+                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, onSignOut)
             }
         }
     }
@@ -136,6 +142,7 @@ private fun RoleNavHost(
     access: ProfileAccess,
     profileViewModel: CloudProfileViewModel,
     patientDirectoryViewModel: PatientDirectoryViewModel,
+    exerciseCatalogViewModel: ExerciseCatalogViewModel,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -184,6 +191,13 @@ private fun RoleNavHost(
                     PatientDirectoryScreen(uid, patientDirectoryViewModel)
                 } else {
                     StatusPage(message = "Área disponible solamente para profesionales verificados.")
+                }
+            }
+            composable(EXERCISES) {
+                if (access == ProfileAccess.PATIENT || access == ProfileAccess.PHYSIOTHERAPIST) {
+                    ExerciseCatalogScreen(uid, exerciseCatalogViewModel)
+                } else {
+                    StatusPage(message = "Necesitas un perfil confirmado para acceder al catálogo.")
                 }
             }
             composable(PROFILE) {
