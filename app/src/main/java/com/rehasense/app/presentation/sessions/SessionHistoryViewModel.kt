@@ -29,7 +29,11 @@ class SessionHistoryViewModel(
     private var saveJob: Job? = null
 
     fun bindUser(userUid: String?, isClinician: Boolean) {
-        if (uid == userUid && clinician == isClinician) return
+        if (uid == userUid && clinician == isClinician) {
+            // Revalidate on every re-entry: consent may have been revoked while away.
+            if (userUid != null) refresh()
+            return
+        }
         loadJob?.cancel()
         saveJob?.cancel()
         uid = userUid
