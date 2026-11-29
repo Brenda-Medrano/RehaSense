@@ -311,7 +311,19 @@ test('P08 another verified therapist cannot view programs they did not assign', 
     });
   });
   const second = env.authenticatedContext('physio-2').firestore();
+  // A direct read of a program assigned by another therapist must be denied.
   await assertFails(getDoc(program(second)));
-  await assertFails(getDocs(query(collection(second, 'rehabilitation_programs', 'patient-123', 'items'),
-    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-2'), limit(30))));
+
+  // A correctly constrained query is allowed, but it must return no foreign programs.
+  const ownPrograms = await assertSucceeds(getDocs(query(
+    collection(second, 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-2'), limit(30)
+  )));
+  assert.equal(ownPrograms.size, 0, 'another therapist must not see foreign programs');
+
+  // A query that could enumerate programs from all therapists must be denied.
+  await assertFails(getDocs(query(
+    collection(second, 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), limit(30)
+  )));
 });
