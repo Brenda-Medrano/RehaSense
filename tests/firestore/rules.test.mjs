@@ -1,8 +1,7 @@
 import { before, after, beforeEach, test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collectionGroup, query, where, limit, getDocs } from 'firebase/firestore';
 
 const projectId = 'demo-rehasense-p04';
 let env;
@@ -22,7 +21,7 @@ before(async () => {
     projectId,
     firestore: {
       host: '127.0.0.1', port: 8080,
-      rules: readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8')
+      rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8')
     }
   });
 });
@@ -115,4 +114,64 @@ test('approved links cannot be elevated or edited by either party', async () => 
   await assertSucceeds(updateDoc(link(t), {status: 'ACTIVE', updatedAt: serverTimestamp()}));
   await assertFails(updateDoc(link(t), {status: 'PENDING', updatedAt: serverTimestamp()}));
   await assertFails(updateDoc(link(t), {therapistUid: 'attacker-123', updatedAt: serverTimestamp()}));
+});
+
+// Patch 06: clinician directory is derived solely from ACTIVE, patient-consented links.
+const activePatientsQuery = (db, therapistUid = 'physio-123') =>
+  query(collectionGroup(db, 'therapists'),
+    where('therapistUid', '==', therapistUid), where('status', '==', 'ACTIVE'), limit(50));
+
+async function createPatientWithLink(db, id, status) {
+  await setDoc(doc(db, 'users', id), registration(id, `Paciente ${id}`));
+  await setDoc(link(db, id), {
+    patientUid: id, therapistUid: 'physio-123', status: 'PENDING',
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  });
+  if (status === 'ACTIVE') {
+    await updateDoc(link(professional(), id), {status: 'ACTIVE', updatedAt: serverTimestamp()});
+  }
+}
+
+test('verified professional lists only own ACTIVE consensual links', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
+  const results = await assertSucceeds(getDocs(activePatientsQuery(professional())));
+  if (results.size !== 1 || results.docs[0].get('patientUid') !== 'patient-123') {
+    throw new Error('Directory should contain exactly the active patient');
+  }
+});
+
+test('PENDING links are not included in a clinical directory', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'PENDING');
+  const results = await assertSucceeds(getDocs(activePatientsQuery(professional())));
+  if (!results.empty) throw new Error('Pending consent must not appear');
+});
+
+test('patient, outsider and unverified professional cannot enumerate patients', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
+  await assertFails(getDocs(activePatientsQuery(patient())));
+  await assertFails(getDocs(activePatientsQuery(attacker())));
+  await assertFails(getDocs(query(collectionGroup(professional(), 'therapists'), limit(50))));
+});
+
+test('unverified professionals and searches for another UID cannot list patients', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users', 'unverified-123'), {
+      uid: 'unverified-123', displayName: 'Professional pending',
+      role: 'PHYSIOTHERAPIST', status: 'ACTIVE'
+    });
+  });
+  const unverified = env.authenticatedContext('unverified-123').firestore();
+  await assertFails(getDocs(activePatientsQuery(unverified, 'unverified-123')));
+  await assertFails(getDocs(activePatientsQuery(professional(), 'other-uid')));
+});
+
+test('revocation removes patient from professional directory', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
+  const first = await assertSucceeds(getDocs(activePatientsQuery(professional())));
+  if (first.size !== 1) throw new Error('Missing active patient');
+  await assertSucceeds(deleteDoc(link(patient())));
+  const afterRevoke = await assertSucceeds(getDocs(activePatientsQuery(professional())));
+  if (!afterRevoke.empty) throw new Error('Revoked patient must disappear');
+  await assertFails(getDoc(doc(professional(), 'users', 'patient-123')));
 });

@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.rehasense.app.presentation.home.ProtectedDashboard
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
+import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,7 +43,10 @@ private val DarkBlue = Color(0xFF153A5A)
 private val PaleBlue = Color(0xFFEAF6FC)
 
 @Composable
-fun AuthScreen(viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel) {
+fun AuthScreen(
+    viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel,
+    patientDirectoryViewModel: PatientDirectoryViewModel
+) {
     val ui by viewModel.state.collectAsState()
     LaunchedEffect(ui.currentUser?.uid) {
         profileViewModel.bindUser(ui.currentUser?.uid)
@@ -51,7 +55,7 @@ fun AuthScreen(viewModel: AuthViewModel, profileViewModel: CloudProfileViewModel
     // Authenticated users use the role-guarded navigator, not the public form layout.
     if (ui.isSessionReady && ui.currentUser != null) {
         val user = ui.currentUser!!
-        ProtectedDashboard(user.uid, user.email, profileViewModel, viewModel::signOut)
+        ProtectedDashboard(user.uid, user.email, profileViewModel, patientDirectoryViewModel, viewModel::signOut)
         return
     }
 
