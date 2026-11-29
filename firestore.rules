@@ -91,6 +91,17 @@ service cloud.firestore {
       allow delete: if owner(patientUid);
     }
 
+    // P06: collection-group query for accepted patient-initiated care links.
+    // Clients must filter therapistUid == auth.uid, status == ACTIVE and limit <= 50.
+    // This grants NO write privilege and NO access to clinical collections.
+    match /{path=**}/therapists/{linkId} {
+      allow list: if signedIn()
+        && verifiedTherapist(request.auth.uid)
+        && resource.data.therapistUid == request.auth.uid
+        && resource.data.status == 'ACTIVE'
+        && request.query.limit <= 50;
+    }
+
     // No access to clinical records, exercises, programs or sessions yet.
     match /{document=**} { allow read, write: if false; }
   }
