@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModelProvider
 import com.rehasense.app.data.remote.firebase.FirebaseModule
 import com.rehasense.app.domain.repository.AuthRepository
 import com.rehasense.app.domain.repository.CloudProfileRepository
+import com.rehasense.app.domain.repository.PatientDirectoryRepository
+import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
 
 /** Entrada de autenticación de la Etapa 2; el flujo Room de la Etapa 1 no se elimina. */
@@ -23,6 +25,9 @@ class AuthActivity : ComponentActivity() {
         val profileFactory = CloudProfileViewModelFactory(module.profileRepository)
         val profileViewModel = ViewModelProvider(this, profileFactory)[CloudProfileViewModel::class.java]
 
+        val directoryFactory = PatientDirectoryViewModelFactory(module.patientDirectoryRepository)
+        val directoryViewModel = ViewModelProvider(this, directoryFactory)[PatientDirectoryViewModel::class.java]
+
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -32,7 +37,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel, profileViewModel)
+                AuthScreen(viewModel, profileViewModel, directoryViewModel)
             }
         }
     }
@@ -59,5 +64,17 @@ private class CloudProfileViewModelFactory(
         }
         @Suppress("UNCHECKED_CAST")
         return CloudProfileViewModel(repository) as T
+    }
+}
+
+private class PatientDirectoryViewModelFactory(
+    private val repository: PatientDirectoryRepository
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(PatientDirectoryViewModel::class.java)) {
+            "ViewModel desconocido: ${modelClass.name}"
+        }
+        @Suppress("UNCHECKED_CAST")
+        return PatientDirectoryViewModel(repository) as T
     }
 }

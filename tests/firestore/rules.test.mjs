@@ -154,6 +154,19 @@ test('patient, outsider and unverified professional cannot enumerate patients', 
   await assertFails(getDocs(query(collectionGroup(professional(), 'therapists'), limit(50))));
 });
 
+test('unverified professionals and searches for another UID cannot list patients', async () => {
+  await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users', 'unverified-123'), {
+      uid: 'unverified-123', displayName: 'Professional pending',
+      role: 'PHYSIOTHERAPIST', status: 'ACTIVE'
+    });
+  });
+  const unverified = env.authenticatedContext('unverified-123').firestore();
+  await assertFails(getDocs(activePatientsQuery(unverified, 'unverified-123')));
+  await assertFails(getDocs(activePatientsQuery(professional(), 'other-uid')));
+});
+
 test('revocation removes patient from professional directory', async () => {
   await createPatientWithLink(patient(), 'patient-123', 'ACTIVE');
   const first = await assertSucceeds(getDocs(activePatientsQuery(professional())));

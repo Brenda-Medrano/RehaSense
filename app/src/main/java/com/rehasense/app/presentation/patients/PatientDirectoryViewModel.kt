@@ -54,10 +54,17 @@ class PatientDirectoryViewModel(private val repository: PatientDirectoryReposito
         task = viewModelScope.launch {
             try {
                 val patient = withTimeout(20000) { repository.getLinkedPatient(patientUid) }
-                if (currentUid == uid) mutable.value = mutable.value.copy(
-                    isDetailLoading = false, selected = patient,
-                    error = if (patient == null) "La vinculación ya no está activa o el paciente no está disponible." else null
-                )
+                if (currentUid == uid) {
+                    mutable.value = if (patient == null) {
+                        // Do not keep an old name visible after a failed consent check.
+                        PatientDirectoryUiState(
+                            loadedUid = uid,
+                            error = "La vinculación ya no está activa o el paciente no está disponible. Actualiza la lista."
+                        )
+                    } else {
+                        mutable.value.copy(isDetailLoading = false, selected = patient)
+                    }
+                }
             } catch (e: TimeoutCancellationException) {
                 fail(uid, "No se confirmó el detalle con el servidor.")
             } catch (e: CancellationException) {

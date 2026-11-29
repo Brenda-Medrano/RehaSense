@@ -33,17 +33,26 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.rehasense.app.presentation.profile.CloudProfileScreen
 import com.rehasense.app.presentation.profile.CloudProfileViewModel
+import com.rehasense.app.presentation.patients.PatientDirectoryScreen
+import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 
 private val DeepBlue = Color(0xFF153A5A)
 private val LightBlue = Color(0xFFEAF6FC)
 private const val HOME = "home"
 private const val PROFILE = "profile"
+private const val PATIENTS = "patients"
 private const val SETTINGS = "settings"
 
 private data class Tab(val route: String, val label: String, val symbol: String)
-private val tabs = listOf(
+private val basicTabs = listOf(
     Tab(HOME, "Inicio", "I"),
     Tab(PROFILE, "Perfil", "P"),
+    Tab(SETTINGS, "Ajustes", "A")
+)
+private val professionalTabs = listOf(
+    Tab(HOME, "Inicio", "I"),
+    Tab(PATIENTS, "Pacientes", "Pa"),
+    Tab(PROFILE, "Perfil", "Pe"),
     Tab(SETTINGS, "Ajustes", "A")
 )
 
@@ -53,6 +62,7 @@ fun ProtectedDashboard(
     uid: String,
     email: String?,
     profileViewModel: CloudProfileViewModel,
+    patientDirectoryViewModel: PatientDirectoryViewModel,
     onSignOut: () -> Unit
 ) {
     val state by profileViewModel.state.collectAsState()
@@ -89,7 +99,7 @@ fun ProtectedDashboard(
         ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
             // A different UID or role creates a fresh graph, without a previous back stack.
             key(uid, access) {
-                RoleNavHost(uid, email, access, profileViewModel, onSignOut)
+                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, onSignOut)
             }
         }
     }
@@ -125,9 +135,11 @@ private fun RoleNavHost(
     email: String?,
     access: ProfileAccess,
     profileViewModel: CloudProfileViewModel,
+    patientDirectoryViewModel: PatientDirectoryViewModel,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
+    val tabs = if (access == ProfileAccess.PHYSIOTHERAPIST) professionalTabs else basicTabs
     val destination by navController.currentBackStackEntryAsState()
     val currentRoute = destination?.destination?.route
 
@@ -161,8 +173,18 @@ private fun RoleNavHost(
                 DashboardHome(
                     isTherapist = access == ProfileAccess.PHYSIOTHERAPIST,
                     onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
-                    onRefresh = profileViewModel::refresh
+                    onRefresh = profileViewModel::refresh,
+                    onPatients = { if (access == ProfileAccess.PHYSIOTHERAPIST) {
+                        navController.navigate(PATIENTS) { launchSingleTop = true }
+                    } }
                 )
+            }
+            composable(PATIENTS) {
+                if (access == ProfileAccess.PHYSIOTHERAPIST) {
+                    PatientDirectoryScreen(uid, patientDirectoryViewModel)
+                } else {
+                    StatusPage(message = "Área disponible solamente para profesionales verificados.")
+                }
             }
             composable(PROFILE) {
                 Column(
@@ -183,7 +205,8 @@ private fun RoleNavHost(
 private fun DashboardHome(
     isTherapist: Boolean,
     onProfile: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onPatients: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().background(Color.White)
@@ -200,13 +223,18 @@ private fun DashboardHome(
                 Text(
                     if (isTherapist)
                         "Tu perfil profesional fue verificado en el servidor. " +
-                            "La gestión clínica se implementará en el próximo módulo."
+                            "Puedes consultar pacientes con consentimiento activo. Los datos clínicos siguen bloqueados."
                     else
                         "Tu perfil de paciente fue confirmado en el servidor. " +
                             "Los programas e historial se incorporarán en los siguientes parches."
                 )
                 Button(onClick = onProfile, modifier = Modifier.fillMaxWidth()) {
                     Text(if (isTherapist) "Gestionar solicitudes y perfil" else "Ver perfil y vinculaciones")
+                }
+                if (isTherapist) {
+                    Button(onClick = onPatients, modifier = Modifier.fillMaxWidth()) {
+                        Text("Consultar pacientes vinculados")
+                    }
                 }
                 TextButton(onClick = onRefresh) { Text("Actualizar permisos del servidor") }
             }
