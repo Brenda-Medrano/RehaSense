@@ -1,0 +1,240 @@
+package com.rehasense.app.presentation.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.rehasense.app.presentation.profile.CloudProfileScreen
+import com.rehasense.app.presentation.profile.CloudProfileViewModel
+
+private val DeepBlue = Color(0xFF153A5A)
+private val LightBlue = Color(0xFFEAF6FC)
+private const val HOME = "home"
+private const val PROFILE = "profile"
+private const val SETTINGS = "settings"
+
+private data class Tab(val route: String, val label: String, val symbol: String)
+private val tabs = listOf(
+    Tab(HOME, "Inicio", "I"),
+    Tab(PROFILE, "Perfil", "P"),
+    Tab(SETTINGS, "Ajustes", "A")
+)
+
+/** Authentication was resolved by AuthScreen; profile authorization is checked here. */
+@Composable
+fun ProtectedDashboard(
+    uid: String,
+    email: String?,
+    profileViewModel: CloudProfileViewModel,
+    onSignOut: () -> Unit
+) {
+    val state by profileViewModel.state.collectAsState()
+    val access = ProfileAccessPolicy.resolve(uid, state)
+
+    when (access) {
+        ProfileAccess.NO_SESSION -> StatusPage(
+            message = "Es necesario iniciar sesión.",
+            action = "Volver al acceso",
+            onAction = onSignOut
+        )
+        ProfileAccess.LOADING -> StatusPage(message = "Comprobando el perfil en el servidor…")
+        ProfileAccess.RETRY -> StatusPage(
+            message = "No se pudo confirmar tu perfil y sus permisos con el servidor. " +
+                "Por seguridad, las pantallas protegidas no están disponibles.",
+            action = "Reintentar consulta",
+            onAction = profileViewModel::refresh,
+            onSignOut = onSignOut
+        )
+        ProfileAccess.CREATE_PROFILE, ProfileAccess.PROFESSIONAL_PENDING -> {
+            Column(
+                modifier = Modifier.fillMaxSize().background(Color.White)
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("RehaSense", color = DeepBlue, style = MaterialTheme.typography.headlineMedium)
+                if (access == ProfileAccess.PROFESSIONAL_PENDING) {
+                    Text("Acreditación pendiente. No se habilita el panel profesional.")
+                }
+                CloudProfileScreen(uid, email, profileViewModel, onSignOut)
+            }
+        }
+        ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
+            // A different UID or role creates a fresh graph, without a previous back stack.
+            key(uid, access) {
+                RoleNavHost(uid, email, access, profileViewModel, onSignOut)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusPage(
+    message: String,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.White).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("RehaSense", color = DeepBlue, style = MaterialTheme.typography.headlineMedium)
+        if (action == null) CircularProgressIndicator()
+        Text(message)
+        if (action != null && onAction != null) {
+            Button(onClick = onAction) { Text(action) }
+        }
+        if (onSignOut != null) {
+            TextButton(onClick = onSignOut) { Text("Cerrar sesión") }
+        }
+    }
+}
+
+@Composable
+private fun RoleNavHost(
+    uid: String,
+    email: String?,
+    access: ProfileAccess,
+    profileViewModel: CloudProfileViewModel,
+    onSignOut: () -> Unit
+) {
+    val navController = rememberNavController()
+    val destination by navController.currentBackStackEntryAsState()
+    val currentRoute = destination?.destination?.route
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = {
+            NavigationBar {
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = currentRoute == tab.route,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(HOME) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Text(tab.symbol) },
+                        label = { Text(tab.label) }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = HOME,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(HOME) {
+                DashboardHome(
+                    isTherapist = access == ProfileAccess.PHYSIOTHERAPIST,
+                    onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
+                    onRefresh = profileViewModel::refresh
+                )
+            }
+            composable(PROFILE) {
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(20.dp)
+                ) {
+                    CloudProfileScreen(uid, email, profileViewModel, onSignOut)
+                }
+            }
+            composable(SETTINGS) {
+                SettingsPanel(email, access, onRefresh = profileViewModel::refresh, onSignOut = onSignOut)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardHome(
+    isTherapist: Boolean,
+    onProfile: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.White)
+            .verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("RehaSense", color = DeepBlue, style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold)
+        Text(if (isTherapist) "Panel del fisioterapeuta" else "Panel del paciente",
+            style = MaterialTheme.typography.titleLarge, color = DeepBlue)
+        Card(colors = CardDefaults.cardColors(containerColor = LightBlue)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Cuenta confirmada", fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (isTherapist)
+                        "Tu perfil profesional fue verificado en el servidor. " +
+                            "La gestión clínica se implementará en el próximo módulo."
+                    else
+                        "Tu perfil de paciente fue confirmado en el servidor. " +
+                            "Los programas e historial se incorporarán en los siguientes parches."
+                )
+                Button(onClick = onProfile, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (isTherapist) "Gestionar solicitudes y perfil" else "Ver perfil y vinculaciones")
+                }
+                TextButton(onClick = onRefresh) { Text("Actualizar permisos del servidor") }
+            }
+        }
+        Text("No hay datos clínicos disponibles en este módulo.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SettingsPanel(
+    email: String?,
+    access: ProfileAccess,
+    onRefresh: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(Color.White).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("Configuración", style = MaterialTheme.typography.headlineMedium, color = DeepBlue)
+        Text("Cuenta: ${email ?: "sin correo disponible"}")
+        Text("Perfil: ${if (access == ProfileAccess.PHYSIOTHERAPIST) "Fisioterapeuta verificado" else "Paciente"}")
+        Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+            Text("Actualizar perfil y permisos")
+        }
+        Button(onClick = onSignOut, modifier = Modifier.fillMaxWidth()) {
+            Text("Cerrar sesión")
+        }
+    }
+}
