@@ -1,6 +1,5 @@
 import { before, after, beforeEach, test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collectionGroup, query, where, limit, getDocs } from 'firebase/firestore';
 
@@ -22,7 +21,7 @@ before(async () => {
     projectId,
     firestore: {
       host: '127.0.0.1', port: 8080,
-      rules: readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8')
+      rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8')
     }
   });
 });
