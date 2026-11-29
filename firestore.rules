@@ -115,7 +115,63 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Patient clinical records, programs and sessions are still blocked.
+    // P08: only verified clinicians with an ACTIVE patient-initiated link may assign.
+    // Patient-specific subcollection makes authorization query-safe by path.
+    function publishedExercise(exerciseId) {
+      return exerciseId is string
+        && exerciseId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && exists(/databases/$(database)/documents/exercises/$(exerciseId))
+        && get(/databases/$(database)/documents/exercises/$(exerciseId)).data.status == 'PUBLISHED';
+    }
+    function validProgramExercises(ids) {
+      return ids is list && ids.size() >= 1 && ids.size() <= 3
+        && publishedExercise(ids[0])
+        && (ids.size() < 2 || (ids[0] != ids[1] && publishedExercise(ids[1])))
+        && (ids.size() < 3 ||
+          (ids[0] != ids[2] && ids[1] != ids[2] && publishedExercise(ids[2])));
+    }
+    function canReadProgram(patientUid) {
+      return owner(patientUid) ||
+        (signedIn() && verifiedTherapist(request.auth.uid)
+          && activeLink(patientUid, request.auth.uid)
+          && resource.data.therapistUid == request.auth.uid);
+    }
+
+    match /rehabilitation_programs/{patientUid}/items/{programId} {
+      allow get: if canReadProgram(patientUid) && resource.data.status == 'ACTIVE';
+      allow list: if canReadProgram(patientUid)
+        && resource.data.status == 'ACTIVE'
+        && request.query.limit <= 30;
+      allow create: if signedIn()
+        && verifiedTherapist(request.auth.uid)
+        && activePatient(patientUid)
+        && activeLink(patientUid, request.auth.uid)
+        && programId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && request.resource.data.keys().hasOnly([
+          'patientUid', 'therapistUid', 'title', 'exerciseIds',
+          'sessionsPerWeek', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'patientUid', 'therapistUid', 'title', 'exerciseIds',
+          'sessionsPerWeek', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.patientUid == patientUid
+        && request.resource.data.therapistUid == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 4
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.sessionsPerWeek is int
+        && request.resource.data.sessionsPerWeek >= 1
+        && request.resource.data.sessionsPerWeek <= 7
+        && request.resource.data.status == 'ACTIVE'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && validProgramExercises(request.resource.data.exerciseIds);
+      // Updates, deletions, sessions and reports come in future patches.
+      allow update, delete: if false;
+    }
+
+    // Patient records and sessions remain blocked; program writes are scoped above.
     match /{document=**} { allow read, write: if false; }
   }
 }

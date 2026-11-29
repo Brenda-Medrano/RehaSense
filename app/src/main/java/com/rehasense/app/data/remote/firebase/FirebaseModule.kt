@@ -8,6 +8,7 @@ import com.rehasense.app.domain.repository.CloudUserRepository
 import com.rehasense.app.domain.repository.CloudProfileRepository
 import com.rehasense.app.domain.repository.PatientDirectoryRepository
 import com.rehasense.app.domain.repository.ExerciseCatalogRepository
+import com.rehasense.app.domain.repository.RehabProgramRepository
 
 /** Punto de composición para inyectar Firebase sin alterar RehaSenseGraph ni Room. */
 class FirebaseModule(
@@ -16,6 +17,7 @@ class FirebaseModule(
 ) {
     val authRepository: AuthRepository = FirebaseAuthRepository(auth)
     val exerciseCatalogRepository: ExerciseCatalogRepository = FirebaseExerciseCatalogRepository(auth, firestore)
+    val rehabProgramRepository: RehabProgramRepository = FirebaseRehabProgramRepository(auth, firestore, exerciseCatalogRepository)
     val patientDirectoryRepository: PatientDirectoryRepository = FirebasePatientDirectoryRepository(auth, firestore)
     val profileRepository: CloudProfileRepository = FirebaseProfileRepository(auth, firestore)
     val cloudUserRepository: CloudUserRepository = FirebaseCloudUserRepository(auth, firestore)

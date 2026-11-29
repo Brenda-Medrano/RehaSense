@@ -228,3 +228,102 @@ test('exercise catalogue refuses unfiltered or unbounded collection queries', as
   await assertFails(getDocs(query(collection(patient(), 'exercises'), where('status', '==', 'PUBLISHED'))));
   await assertFails(getDocs(query(collection(patient(), 'exercises'), where('status', '==', 'PUBLISHED'), limit(51))));
 });
+
+
+// P08: clinician-authorized, patient-scoped exercise programs; no clinical notes.
+const program = (db, patientId = 'patient-123', id = 'plan-1') =>
+  doc(db, 'rehabilitation_programs', patientId, 'items', id);
+const programData = (patientId = 'patient-123', therapistId = 'physio-123', ids = ['ex-1']) => ({
+  patientUid: patientId, therapistUid: therapistId, title: 'Plan de movilidad',
+  exerciseIds: ids, sessionsPerWeek: 3, status: 'ACTIVE',
+  createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+});
+async function setupProgramCase({ activeLink = true, published = true } = {}) {
+  await assertSucceeds(setDoc(doc(patient(), 'users', 'patient-123'), registration('patient-123', 'Ana Ruiz')));
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'exercises', 'ex-1'), {
+      title: 'Movilidad', category: 'General', description: 'Texto', instructions: ['Paso'],
+      estimatedMinutes: 5, status: published ? 'PUBLISHED' : 'DRAFT'
+    });
+  });
+  await assertSucceeds(setDoc(link(patient()), {
+    patientUid: 'patient-123', therapistUid: 'physio-123', status: 'PENDING',
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp()
+  }));
+  if (activeLink) {
+    await assertSucceeds(updateDoc(link(professional()), { status: 'ACTIVE', updatedAt: serverTimestamp() }));
+  }
+}
+
+test('P08 verified therapist can assign published exercises with consent', async () => {
+  await setupProgramCase();
+  const t = professional();
+  await assertSucceeds(setDoc(program(t), programData()));
+  const loaded = await assertSucceeds(getDoc(program(patient())));
+  assert.equal(loaded.get('title'), 'Plan de movilidad');
+  const assigned = await assertSucceeds(getDocs(query(
+    collection(t, 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-123'), limit(30)
+  )));
+  assert.equal(assigned.size, 1);
+});
+
+test('P08 patient and outsider cannot assign or modify an assigned program', async () => {
+  await setupProgramCase();
+  await assertFails(setDoc(program(patient()), programData('patient-123', 'patient-123')));
+  await assertFails(setDoc(program(attacker()), programData('patient-123', 'attacker-123')));
+  await assertSucceeds(setDoc(program(professional()), programData()));
+  await assertFails(updateDoc(program(professional()), { title: 'Modificado' }));
+  await assertFails(deleteDoc(program(professional())));
+  await assertFails(getDoc(program(attacker())));
+});
+
+test('P08 refuses unpublished exercise IDs, bad frequencies and unlinked clinicians', async () => {
+  await setupProgramCase({activeLink: false});
+  await assertFails(setDoc(program(professional()), programData()));
+  await assertSucceeds(updateDoc(link(professional()), {status: 'ACTIVE', updatedAt: serverTimestamp()}));
+  await assertFails(setDoc(program(professional()), programData('patient-123', 'physio-123', ['no-such-exercise'])));
+  await assertFails(setDoc(program(professional()), {...programData(), sessionsPerWeek: 9}));
+  await assertFails(setDoc(program(professional()), {...programData(), exerciseIds: ['ex-1', 'ex-1']}));
+  await assertFails(setDoc(program(professional()), {...programData(), clinicalNotes: 'No permitido'}));
+});
+
+test('P08 revocation removes professional access while patient retains own program', async () => {
+  await setupProgramCase();
+  await assertSucceeds(setDoc(program(professional()), programData()));
+  await assertSucceeds(deleteDoc(link(patient())));
+  await assertFails(getDoc(program(professional())));
+  await assertFails(getDocs(query(collection(professional(), 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-123'), limit(30))));
+  await assertSucceeds(getDoc(program(patient())));
+});
+
+
+test('P08 another verified therapist cannot view programs they did not assign', async () => {
+  await setupProgramCase();
+  await assertSucceeds(setDoc(program(professional()), programData()));
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), 'users', 'physio-2'), {
+      uid: 'physio-2', displayName: 'Another therapist', role: 'PHYSIOTHERAPIST', status: 'VERIFIED'
+    });
+    await setDoc(link(ctx.firestore(), 'patient-123', 'physio-2'), {
+      patientUid: 'patient-123', therapistUid: 'physio-2', status: 'ACTIVE'
+    });
+  });
+  const second = env.authenticatedContext('physio-2').firestore();
+  // A direct read of a program assigned by another therapist must be denied.
+  await assertFails(getDoc(program(second)));
+
+  // A correctly constrained query is allowed, but it must return no foreign programs.
+  const ownPrograms = await assertSucceeds(getDocs(query(
+    collection(second, 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-2'), limit(30)
+  )));
+  assert.equal(ownPrograms.size, 0, 'another therapist must not see foreign programs');
+
+  // A query that could enumerate programs from all therapists must be denied.
+  await assertFails(getDocs(query(
+    collection(second, 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), limit(30)
+  )));
+});
