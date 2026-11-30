@@ -58,6 +58,8 @@ fun AuthScreen(
     val ui by viewModel.state.collectAsState()
     LaunchedEffect(ui.currentUser?.uid) {
         profileViewModel.bindUser(ui.currentUser?.uid)
+        // Prevent a previously verified user's cached catalogue from crossing sessions.
+        exerciseCatalogViewModel.bindUser(ui.currentUser?.uid)
         if (ui.currentUser == null) {
             sessionHistoryViewModel.bindUser(null, false)
             activityEvolutionViewModel.bindUser(null, false)
