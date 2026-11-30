@@ -16,6 +16,8 @@ import com.rehasense.app.domain.repository.ExerciseCatalogRepository
 import com.rehasense.app.domain.repository.RehabProgramRepository
 import com.rehasense.app.domain.repository.RehabSessionRepository
 import com.rehasense.app.presentation.sessions.SessionHistoryViewModel
+import com.rehasense.app.domain.evolution.ActivityEvolutionLoader
+import com.rehasense.app.presentation.evolution.ActivityEvolutionViewModel
 import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
@@ -46,6 +48,10 @@ class AuthActivity : ComponentActivity() {
             module.rehabSessionRepository, module.rehabProgramRepository, module.patientDirectoryRepository
         )
         val sessionsViewModel = ViewModelProvider(this, sessionsFactory)[SessionHistoryViewModel::class.java]
+        val evolutionFactory = ActivityEvolutionViewModelFactory(
+            ActivityEvolutionLoader(module.rehabProgramRepository, module.rehabSessionRepository, module.patientDirectoryRepository)
+        )
+        val evolutionViewModel = ViewModelProvider(this, evolutionFactory)[ActivityEvolutionViewModel::class.java]
 
         setContent {
             MaterialTheme(
@@ -56,7 +62,7 @@ class AuthActivity : ComponentActivity() {
                     background = Color.White
                 )
             ) {
-                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel, programsViewModel, sessionsViewModel)
+                AuthScreen(viewModel, profileViewModel, directoryViewModel, exercisesViewModel, programsViewModel, sessionsViewModel, evolutionViewModel)
             }
         }
     }
@@ -131,5 +137,15 @@ private class SessionHistoryViewModelFactory(
         require(modelClass.isAssignableFrom(SessionHistoryViewModel::class.java))
         @Suppress("UNCHECKED_CAST")
         return SessionHistoryViewModel(sessions, programs, directory) as T
+    }
+}
+
+private class ActivityEvolutionViewModelFactory(
+    private val loader: ActivityEvolutionLoader
+) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        require(modelClass.isAssignableFrom(ActivityEvolutionViewModel::class.java))
+        @Suppress("UNCHECKED_CAST")
+        return ActivityEvolutionViewModel(loader) as T
     }
 }

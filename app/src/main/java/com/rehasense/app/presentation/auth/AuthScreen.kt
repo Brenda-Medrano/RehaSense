@@ -28,6 +28,7 @@ import com.rehasense.app.presentation.patients.PatientDirectoryViewModel
 import com.rehasense.app.presentation.exercises.ExerciseCatalogViewModel
 import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 import com.rehasense.app.presentation.sessions.SessionHistoryViewModel
+import com.rehasense.app.presentation.evolution.ActivityEvolutionViewModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,18 +52,22 @@ fun AuthScreen(
     patientDirectoryViewModel: PatientDirectoryViewModel,
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
     rehabProgramsViewModel: RehabProgramsViewModel,
-    sessionHistoryViewModel: SessionHistoryViewModel
+    sessionHistoryViewModel: SessionHistoryViewModel,
+    activityEvolutionViewModel: ActivityEvolutionViewModel
 ) {
     val ui by viewModel.state.collectAsState()
     LaunchedEffect(ui.currentUser?.uid) {
         profileViewModel.bindUser(ui.currentUser?.uid)
-        if (ui.currentUser == null) sessionHistoryViewModel.bindUser(null, false)
+        if (ui.currentUser == null) {
+            sessionHistoryViewModel.bindUser(null, false)
+            activityEvolutionViewModel.bindUser(null, false)
+        }
     }
 
     // Authenticated users use the role-guarded navigator, not the public form layout.
     if (ui.isSessionReady && ui.currentUser != null) {
         val user = ui.currentUser!!
-        ProtectedDashboard(user.uid, user.email, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, sessionHistoryViewModel, viewModel::signOut)
+        ProtectedDashboard(user.uid, user.email, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, sessionHistoryViewModel, activityEvolutionViewModel, viewModel::signOut)
         return
     }
 
