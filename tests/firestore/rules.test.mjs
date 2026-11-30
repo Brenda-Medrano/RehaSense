@@ -408,3 +408,28 @@ test('P09 another linked therapist cannot read history of another assignment', a
   await assertFails(getDoc(session(other)));
   await assertFails(getDocs(sessionHistory(other)));
 });
+
+// P12: release regressions against role changes and consent withdrawal.
+test('P12 revoking professional verification immediately blocks program and history reads', async () => {
+  await setupSessionCase();
+  await assertSucceeds(setDoc(session(patient()), sessionData()));
+  await env.withSecurityRulesDisabled(async ctx => {
+    await updateDoc(doc(ctx.firestore(), 'users', 'physio-123'), {status: 'PENDING'});
+  });
+  await assertFails(getDoc(program(professional())));
+  await assertFails(getDocs(query(
+    collection(professional(), 'rehabilitation_programs', 'patient-123', 'items'),
+    where('status', '==', 'ACTIVE'), where('therapistUid', '==', 'physio-123'), limit(30)
+  )));
+  await assertFails(getDoc(session(professional())));
+  await assertFails(setDoc(program(professional(), 'patient-123', 'plan-2'), programData()));
+  await assertSucceeds(getDoc(program(patient())));
+  await assertSucceeds(getDoc(session(patient())));
+});
+
+test('P12 revoked consent cannot be reused to create a new program', async () => {
+  await setupProgramCase();
+  await assertSucceeds(deleteDoc(link(patient())));
+  await assertFails(setDoc(program(professional(), 'patient-123', 'new-plan'), programData()));
+  await assertFails(getDoc(doc(professional(), 'users', 'patient-123')));
+});
