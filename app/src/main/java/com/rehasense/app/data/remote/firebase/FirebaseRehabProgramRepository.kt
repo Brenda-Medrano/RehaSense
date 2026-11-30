@@ -10,6 +10,8 @@ import com.rehasense.app.domain.model.CloudUserRole
 import com.rehasense.app.domain.programs.ProgramDraft
 import com.rehasense.app.domain.programs.RehabProgram
 import com.rehasense.app.domain.programs.RehabProgramPolicy
+import com.rehasense.app.domain.programs.ProgramAssignmentCommitPolicy
+import com.rehasense.app.domain.programs.ProgramAssignmentEvidence
 import com.rehasense.app.domain.repository.ExerciseCatalogRepository
 import com.rehasense.app.domain.repository.RehabProgramRepository
 
@@ -96,40 +98,61 @@ class FirebaseRehabProgramRepository(
     override suspend fun assign(draft: ProgramDraft): RehabProgram {
         require(RehabProgramPolicy.validate(draft)) { "Verifica el título, los ejercicios y la frecuencia" }
         val clinician = uid()
+        // Initial checks provide useful errors; they are NOT sufficient to authorize the write.
         verifiedProfessional(clinician)
         verifyConsent(draft.patientUid, clinician)
-        val patient = firestore.collection("users").document(draft.patientUid)
-            .get(Source.SERVER).awaitFirebaseTask()
-        sessionMatches(clinician)
-        check(patient.exists() && !patient.metadata.isFromCache &&
-            patient.getString("role") == "PATIENT" && patient.getString("status") == "ACTIVE") {
-            "El paciente ya no está activo"
-        }
-        // Defence-in-depth: Security Rules verify these references again on create.
-        draft.exerciseIds.forEach { id ->
-            val exercise = catalogue.getPublished(id)
-            sessionMatches(clinician)
-            check(exercise != null && RehabProgramPolicy.validId(id)) {
-                "Uno de los ejercicios ya no está publicado"
-            }
-        }
         val reference = folder(draft.patientUid).document()
-        val serverTime = FieldValue.serverTimestamp()
-        reference.set(mapOf(
-            "patientUid" to draft.patientUid,
-            "therapistUid" to clinician,
-            "title" to draft.title,
-            "exerciseIds" to draft.exerciseIds,
-            "sessionsPerWeek" to draft.sessionsPerWeek,
-            "status" to "ACTIVE",
-            "createdAt" to serverTime,
-            "updatedAt" to serverTime
-        )).awaitFirebaseTask()
+        val professionalRef = firestore.collection("users").document(clinician)
+        val patientRef = firestore.collection("users").document(draft.patientUid)
+        val linkRef = firestore.collection("care_links").document(draft.patientUid)
+            .collection("therapists").document(clinician)
+        val exerciseRefs = draft.exerciseIds.map { firestore.collection("exercises").document(it) }
+
+        // All read operations occur BEFORE transaction.set. Firestore transactions fail
+        // offline and re-run when any read document changes: no queued clinical assignments.
+        firestore.runTransaction { transaction ->
+            check(auth.currentUser?.uid == clinician) { "La sesión cambió durante la asignación" }
+            val professional = transaction.get(professionalRef)
+            val patient = transaction.get(patientRef)
+            val link = transaction.get(linkRef)
+            val exercises = exerciseRefs.map { transaction.get(it) }
+            val publishedIds = exerciseRefs.zip(exercises).mapNotNull { (ref, doc) ->
+                ref.id.takeIf { doc.exists() && doc.getString("status") == "PUBLISHED" }
+            }
+            val evidence = ProgramAssignmentEvidence(
+                sessionUid = auth.currentUser?.uid,
+                therapistDocumentUid = professional.getString("uid"),
+                therapistRole = professional.getString("role"),
+                therapistStatus = professional.getString("status"),
+                patientDocumentUid = patient.getString("uid"),
+                patientRole = patient.getString("role"),
+                patientStatus = patient.getString("status"),
+                linkPatientUid = link.getString("patientUid"),
+                linkTherapistUid = link.getString("therapistUid"),
+                linkStatus = link.getString("status"),
+                publishedExerciseIds = publishedIds
+            )
+            check(ProgramAssignmentCommitPolicy.canCommit(draft, evidence)) {
+                "La acreditación, el consentimiento o los ejercicios cambiaron. Actualiza y reintenta."
+            }
+            val serverTime = FieldValue.serverTimestamp()
+            transaction.set(reference, mapOf(
+                "patientUid" to draft.patientUid,
+                "therapistUid" to clinician,
+                "title" to draft.title,
+                "exerciseIds" to draft.exerciseIds,
+                "sessionsPerWeek" to draft.sessionsPerWeek,
+                "status" to "ACTIVE",
+                "createdAt" to serverTime,
+                "updatedAt" to serverTime
+            ))
+            reference.id
+        }.awaitFirebaseTask()
         sessionMatches(clinician)
-        // Only report success after a confirmed server read. A disconnected write may still
-        // queue locally; if confirmation fails, tell the user to check before retrying.
+        // A transaction commit can succeed even if the following confirmation read fails.
+        // Report uncertainty, NEVER silently retry and duplicate the assignment.
         val confirmed = reference.get(Source.SERVER).awaitFirebaseTask()
         sessionMatches(clinician)
-        return map(confirmed) ?: error("No fue posible confirmar el programa en el servidor")
+        return map(confirmed) ?: error("No fue posible confirmar el programa en el servidor; revisa tus programas antes de repetir.")
     }
 }
