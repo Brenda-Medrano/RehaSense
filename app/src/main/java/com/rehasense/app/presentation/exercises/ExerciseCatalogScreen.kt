@@ -43,6 +43,19 @@ fun ExerciseCatalogScreen(uid: String, viewModel: ExerciseCatalogViewModel) {
         Text("Catálogo de ejercicios", style = MaterialTheme.typography.headlineSmall)
         Text("Información general; los ejercicios personalizados requieren indicación profesional.",
             style = MaterialTheme.typography.bodySmall)
+        if (state.loadedUid == uid && state.isOfflineCopy) {
+            Card {
+                Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text("COPIA LOCAL · SIN CONFIRMACIÓN DEL SERVIDOR",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.titleSmall)
+                    Text("Puede contener ejercicios retirados o desactualizados. " +
+                        "Es solo material informativo, no una indicación clínica ni una asignación nueva.")
+                    Text("Requiere una comprobación en línea para volver a mostrar contenido vigente.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         if (state.loadedUid != uid || state.isLoading || state.isDetailLoading) {
             CircularProgressIndicator()
             Text("Consultando ejercicios publicados en el servidor…")
@@ -62,7 +75,9 @@ fun ExerciseCatalogScreen(uid: String, viewModel: ExerciseCatalogViewModel) {
             }
         } else {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button(onClick = viewModel::refresh) { Text("Actualizar desde el servidor") }
+            Button(onClick = viewModel::refresh) {
+                Text(if (state.isOfflineCopy) "Revalidar en el servidor" else "Actualizar desde el servidor")
+            }
             if (state.isLoaded) {
                 OutlinedTextField(
                     value = search, onValueChange = { search = it },
