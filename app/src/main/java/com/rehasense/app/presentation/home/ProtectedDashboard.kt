@@ -41,6 +41,8 @@ import com.rehasense.app.presentation.programs.RehabProgramsScreen
 import com.rehasense.app.presentation.programs.RehabProgramsViewModel
 import com.rehasense.app.presentation.sessions.SessionHistoryViewModel
 import com.rehasense.app.presentation.sessions.SessionHistoryScreen
+import com.rehasense.app.presentation.evolution.ActivityEvolutionScreen
+import com.rehasense.app.presentation.evolution.ActivityEvolutionViewModel
 
 private val DeepBlue = Color(0xFF153A5A)
 private val LightBlue = Color(0xFFEAF6FC)
@@ -50,6 +52,7 @@ private const val PATIENTS = "patients"
 private const val EXERCISES = "exercises"
 private const val PROGRAMS = "programs"
 private const val SESSIONS = "sessions"
+private const val EVOLUTION = "evolution"
 private const val SETTINGS = "settings"
 
 private data class Tab(val route: String, val label: String, val symbol: String)
@@ -79,6 +82,7 @@ fun ProtectedDashboard(
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
     rehabProgramsViewModel: RehabProgramsViewModel,
     sessionHistoryViewModel: SessionHistoryViewModel,
+    activityEvolutionViewModel: ActivityEvolutionViewModel,
     onSignOut: () -> Unit
 ) {
     val state by profileViewModel.state.collectAsState()
@@ -115,7 +119,7 @@ fun ProtectedDashboard(
         ProfileAccess.PATIENT, ProfileAccess.PHYSIOTHERAPIST -> {
             // A different UID or role creates a fresh graph, without a previous back stack.
             key(uid, access) {
-                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, sessionHistoryViewModel, onSignOut)
+                RoleNavHost(uid, email, access, profileViewModel, patientDirectoryViewModel, exerciseCatalogViewModel, rehabProgramsViewModel, sessionHistoryViewModel, activityEvolutionViewModel, onSignOut)
             }
         }
     }
@@ -155,6 +159,7 @@ private fun RoleNavHost(
     exerciseCatalogViewModel: ExerciseCatalogViewModel,
     rehabProgramsViewModel: RehabProgramsViewModel,
     sessionHistoryViewModel: SessionHistoryViewModel,
+    activityEvolutionViewModel: ActivityEvolutionViewModel,
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -194,6 +199,7 @@ private fun RoleNavHost(
                     onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
                     onRefresh = profileViewModel::refresh,
                     onSessions = { navController.navigate(SESSIONS) { launchSingleTop = true } },
+                    onEvolution = { navController.navigate(EVOLUTION) { launchSingleTop = true } },
                     onPatients = { if (access == ProfileAccess.PHYSIOTHERAPIST) {
                         navController.navigate(PATIENTS) { launchSingleTop = true }
                     } }
@@ -226,6 +232,14 @@ private fun RoleNavHost(
                     onBack = { navController.popBackStack() }
                 )
             }
+            composable(EVOLUTION) {
+                ActivityEvolutionScreen(
+                    uid = uid,
+                    therapist = access == ProfileAccess.PHYSIOTHERAPIST,
+                    viewModel = activityEvolutionViewModel,
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(PROFILE) {
                 Column(
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -247,6 +261,7 @@ private fun DashboardHome(
     onProfile: () -> Unit,
     onRefresh: () -> Unit,
     onSessions: () -> Unit,
+    onEvolution: () -> Unit,
     onPatients: () -> Unit
 ) {
     Column(
@@ -279,6 +294,9 @@ private fun DashboardHome(
                 }
                 Button(onClick = onSessions, modifier = Modifier.fillMaxWidth()) {
                     Text("Ver historial de sesiones")
+                }
+                Button(onClick = onEvolution, modifier = Modifier.fillMaxWidth()) {
+                    Text("Ver actividad de las últimas cuatro semanas")
                 }
                 TextButton(onClick = onRefresh) { Text("Actualizar permisos del servidor") }
             }
