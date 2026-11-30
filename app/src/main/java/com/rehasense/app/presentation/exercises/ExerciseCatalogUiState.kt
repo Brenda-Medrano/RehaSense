@@ -8,6 +8,7 @@ data class ExerciseCatalogUiState(
     val isLoaded: Boolean = false,
     val exercises: List<Exercise> = emptyList(),
     val selected: Exercise? = null,
+    val isOfflineCopy: Boolean = false,
     val isDetailLoading: Boolean = false,
     val error: String? = null
 )
