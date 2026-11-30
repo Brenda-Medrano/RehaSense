@@ -21,6 +21,7 @@ class ExerciseCatalogViewModel(private val repository: ExerciseCatalogRepository
     fun bindUser(uid: String?) {
         if (currentUid == uid) return
         job?.cancel()
+        repository.resetOfflineAuthorization()
         currentUid = uid
         mutable.value = ExerciseCatalogUiState(loadedUid = uid)
     }
@@ -36,10 +37,16 @@ class ExerciseCatalogViewModel(private val repository: ExerciseCatalogRepository
                     loadedUid = uid, isLoaded = true, exercises = items
                 )
             } catch (e: TimeoutCancellationException) {
-                fail(uid, "No se recibió respuesta del servidor. Reintenta con conexión.")
+                showOfflineCopyOrError(uid, "No se recibió respuesta del servidor. Reintenta con conexión.")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                fail(uid, "No se pudo cargar el catálogo. Revisa tu perfil, permisos y conexión.")
+                if (repository.isConnectivityFailure(e)) {
+                    showOfflineCopyOrError(uid, "No se pudo consultar el catálogo sin conexión.")
+                } else {
+                    // Auth/permission errors are not connectivity failures: fail closed.
+                    repository.resetOfflineAuthorization()
+                    fail(uid, "No se pudo verificar el catálogo y sus permisos con el servidor.")
+                }
             }
         }
     }
@@ -47,6 +54,15 @@ class ExerciseCatalogViewModel(private val repository: ExerciseCatalogRepository
     fun openDetail(id: String) {
         val uid = currentUid ?: return
         job?.cancel()
+        if (mutable.value.isOfflineCopy) {
+            // Read from the already labelled local-only catalogue; no hidden online verification.
+            val exercise = mutable.value.exercises.firstOrNull { it.id == id }
+            mutable.value = mutable.value.copy(
+                selected = exercise,
+                error = if (exercise == null) "No existe una copia local del ejercicio." else null
+            )
+            return
+        }
         // Clear previous list while revalidating to avoid displaying withdrawn content.
         mutable.value = ExerciseCatalogUiState(loadedUid = uid, isDetailLoading = true)
         job = viewModelScope.launch {
@@ -63,7 +79,29 @@ class ExerciseCatalogViewModel(private val repository: ExerciseCatalogRepository
         }
     }
 
-    fun closeDetail() { refresh() }
+    fun closeDetail() {
+        if (mutable.value.isOfflineCopy) {
+            mutable.value = mutable.value.copy(selected = null, error = null)
+        } else refresh()
+    }
+
+    private suspend fun showOfflineCopyOrError(uid: String, message: String) {
+        val cached = try {
+            withTimeout(4000) { repository.listCachedPublished() }
+        } catch (_: TimeoutCancellationException) { null }
+          catch (e: CancellationException) { throw e }
+          catch (_: Exception) { null }
+        if (currentUid == uid) {
+            mutable.value = if (cached == null) {
+                ExerciseCatalogUiState(loadedUid = uid, error = message)
+            } else {
+                ExerciseCatalogUiState(
+                    loadedUid = uid, isLoaded = true,
+                    exercises = cached, isOfflineCopy = true
+                )
+            }
+        }
+    }
 
     private fun fail(uid: String, message: String) {
         if (currentUid == uid) mutable.value = ExerciseCatalogUiState(loadedUid = uid, error = message)
