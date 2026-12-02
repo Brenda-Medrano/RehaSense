@@ -1,6 +1,8 @@
 package com.rehasense.app.data.camera
 
 import android.content.Context
+import com.rehasense.app.data.pose.MediaPipePoseDetector
+import com.rehasense.app.domain.pose.PoseFrame
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -24,7 +26,8 @@ class CameraXController(
     private val view: PreviewView,
     private val onFrame: (CameraFrame) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onPose: (PoseFrame) -> Unit = {}
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(context)
@@ -35,6 +38,8 @@ class CameraXController(
     private var cameraState: LiveData<CameraState>? = null
     private var observer: Observer<CameraState>? = null
     private var started = false
+    // Only accessed on the single analysis executor.
+    private var detector: MediaPipePoseDetector? = null
 
     fun start(front: Boolean) {
         check(!started && !closed.get())
@@ -68,7 +73,13 @@ class CameraXController(
                                 main.execute { if (!closed.get()) onFrame(frame) }
                             }
                         }, {
-                            main.execute { if (!closed.get()) { onError("Error al leer el fotograma."); close() } }
+                            main.execute { if (!closed.get()) { onError("Error al procesar el fotograma con MediaPipe."); close() } }
+                        }, onImage = { image ->
+                            if (!closed.get()) {
+                                val engine = detector ?: MediaPipePoseDetector(context).also { detector = it }
+                                val pose = engine.detect(image)
+                                if (pose != null) main.execute { if (!closed.get()) onPose(pose) }
+                            }
                         }))
                         pv.setSurfaceProvider(view.surfaceProvider)
                         val camera = p.bindToLifecycle(owner, selector, pv, an)
@@ -103,6 +114,10 @@ class CameraXController(
         try {
             if (cases.isNotEmpty()) provider?.unbind(*cases)
         } finally {
+            // Queue cleanup after any in-flight inference; no concurrent native close.
+            executor.execute {
+                try { detector?.close() } finally { detector = null }
+            }
             executor.shutdown()
         }
     }
