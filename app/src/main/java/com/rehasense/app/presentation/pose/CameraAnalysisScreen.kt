@@ -23,6 +23,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rehasense.app.data.camera.CameraFrame
 import com.rehasense.app.data.camera.CameraXController
+import com.rehasense.app.domain.pose.BodyLandmark
+import com.rehasense.app.domain.pose.PoseFrame
+import com.rehasense.app.domain.pose.PoseQualityPolicy
+import com.rehasense.app.domain.pose.PoseQualityState
+import java.util.Locale
 
 @Composable
 fun CameraAnalysisScreen(onBack: () -> Unit) {
@@ -35,6 +40,8 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     var status by remember { mutableStateOf("Cámara detenida") }
     var frame by remember { mutableStateOf<CameraFrame?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pose by remember { mutableStateOf<PoseFrame?>(null) }
+    val qualityPolicy = remember { PoseQualityPolicy() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         granted = allowed
         if (!allowed) error = "Permiso de cámara no concedido."
@@ -42,9 +49,13 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) granted = hasPermission()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = hasPermission()
+                if (!granted) { running = false; pose = null; frame = null; status = "Cámara detenida" }
+            }
             if (event == Lifecycle.Event.ON_STOP) {
                 running = false
+                pose = null
                 frame = null
                 status = "Cámara detenida"
             }
@@ -59,8 +70,8 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     if (running && granted) {
         DisposableEffect(owner, preview, front) {
             val controller = CameraXController(context, owner, preview,
-                onFrame = { frame = it }, onStatus = { status = it }, onError = {
-                    error = it; running = false; frame = null; status = "Cámara detenida"
+                onFrame = { frame = it }, onStatus = { status = it }, onPose = { pose = it }, onError = {
+                    error = it; running = false; pose = null; frame = null; status = "Cámara detenida"
                 })
             controller.start(front)
             onDispose { controller.close() }
@@ -70,7 +81,7 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack) { Text("Volver") }
         Text("Análisis corporal", style = MaterialTheme.typography.headlineSmall)
-        Text("Prueba de cámara. Todavía no se detectan articulaciones.")
+        Text("Detección corporal local. Mantén las articulaciones visibles.")
         if (!granted) {
             Text("Se requiere acceso a la cámara para analizar movimientos localmente.")
             Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("Conceder permiso") }
@@ -82,9 +93,37 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
             Text(status)
             Text(if (front) "Cámara frontal" else "Cámara trasera")
             frame?.let { Text("Fotograma recibido: ${it.width} × ${it.height}; rotación ${it.rotationDegrees}°; tiempo ${it.timestampMs} ms") }
-            Button(onClick = { error = null; frame = null; running = true }, enabled = !running) { Text("Iniciar cámara") }
-            OutlinedButton(onClick = { running = false; frame = null; status = "Cámara detenida" }, enabled = running) { Text("Detener cámara") }
-            OutlinedButton(onClick = { front = !front; frame = null; error = null }) { Text("Cambiar cámara") }
+            if (running) {
+                val current = pose
+                if (current == null) Text("Esperando resultado de MediaPipe…")
+                else {
+                    val quality = qualityPolicy.evaluate(current)
+                    Text(when (quality.state) {
+                        PoseQualityState.NO_POSE -> "Sin persona detectada"
+                        PoseQualityState.PARTIAL -> "Detección parcial"
+                        PoseQualityState.COMPLETE -> "Tren inferior visible"
+                    })
+                    Text("Puntos devueltos: ${current.landmarks.size}; utilizables: ${quality.usableCount}/${quality.expectedCount}")
+                    BodyLandmark.lowerBody.sortedBy { it.id }.forEach { joint ->
+                        val point = current.landmark(joint)
+                        val name = when (joint) {
+                            BodyLandmark.LEFT_HIP -> "Cadera izquierda"
+                            BodyLandmark.RIGHT_HIP -> "Cadera derecha"
+                            BodyLandmark.LEFT_KNEE -> "Rodilla izquierda"
+                            BodyLandmark.RIGHT_KNEE -> "Rodilla derecha"
+                            BodyLandmark.LEFT_ANKLE -> "Tobillo izquierdo"
+                            BodyLandmark.RIGHT_ANKLE -> "Tobillo derecho"
+                            else -> joint.name
+                        }
+                        Text("$name: " + if (point == null) "Sin datos" else
+                            String.format(Locale.ROOT, "x=%.2f y=%.2f", point.normalized.x, point.normalized.y) +
+                                if (joint in quality.usableLandmarks) " · Utilizable" else " · No utilizable")
+                    }
+                }
+            }
+            Button(onClick = { error = null; frame = null; pose = null; running = true }, enabled = !running) { Text("Iniciar cámara") }
+            OutlinedButton(onClick = { running = false; frame = null; pose = null; status = "Cámara detenida" }, enabled = running) { Text("Detener cámara") }
+            OutlinedButton(onClick = { front = !front; frame = null; pose = null; error = null }) { Text("Cambiar cámara") }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Las imágenes no se guardan ni se envían a Firebase.")
