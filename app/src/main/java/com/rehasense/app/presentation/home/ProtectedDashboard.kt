@@ -1,5 +1,6 @@
 package com.rehasense.app.presentation.home
 
+import com.rehasense.app.presentation.pose.CameraAnalysisScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -196,6 +197,7 @@ private fun RoleNavHost(
             composable(HOME) {
                 DashboardHome(
                     isTherapist = access == ProfileAccess.PHYSIOTHERAPIST,
+                    onCamera = { navController.navigate("camera_analysis") { launchSingleTop = true } },
                     onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
                     onRefresh = profileViewModel::refresh,
                     onSessions = { navController.navigate(SESSIONS) { launchSingleTop = true } },
@@ -204,6 +206,13 @@ private fun RoleNavHost(
                         navController.navigate(PATIENTS) { launchSingleTop = true }
                     } }
                 )
+            }
+            composable("camera_analysis") {
+                if (access == ProfileAccess.PATIENT) {
+                    CameraAnalysisScreen(onBack = { navController.popBackStack() })
+                } else {
+                    StatusPage(message = "Area disponible solamente para pacientes confirmados.")
+                }
             }
             composable(PATIENTS) {
                 if (access == ProfileAccess.PHYSIOTHERAPIST) {
@@ -258,6 +267,7 @@ private fun RoleNavHost(
 @Composable
 private fun DashboardHome(
     isTherapist: Boolean,
+    onCamera: () -> Unit,
     onProfile: () -> Unit,
     onRefresh: () -> Unit,
     onSessions: () -> Unit,
@@ -290,6 +300,11 @@ private fun DashboardHome(
                 if (isTherapist) {
                     Button(onClick = onPatients, modifier = Modifier.fillMaxWidth()) {
                         Text("Consultar pacientes vinculados")
+                    }
+                }
+                if (!isTherapist) {
+                    Button(onClick = onCamera, modifier = Modifier.fillMaxWidth()) {
+                        Text("Análisis corporal")
                     }
                 }
                 Button(onClick = onSessions, modifier = Modifier.fillMaxWidth()) {
