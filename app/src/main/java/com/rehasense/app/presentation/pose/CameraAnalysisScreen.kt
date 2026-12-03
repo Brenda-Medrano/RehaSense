@@ -14,6 +14,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.LocalConfiguration
+import com.rehasense.app.data.camera.PreviewPoseFrame
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -33,6 +37,9 @@ import java.util.Locale
 fun CameraAnalysisScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val orientation = LocalConfiguration.current.orientation
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+    var projected by remember { mutableStateOf<PreviewPoseFrame?>(null) }
     fun hasPermission() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     var granted by remember { mutableStateOf(hasPermission()) }
     var running by remember { mutableStateOf(false) }
@@ -67,14 +74,15 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         scaleType = PreviewView.ScaleType.FIT_CENTER
     } }
-    if (running && granted) {
-        DisposableEffect(owner, preview, front) {
+    if (running && granted && previewSize.width > 0 && previewSize.height > 0) {
+        DisposableEffect(owner, preview, front, previewSize, orientation) {
+            projected = null; pose = null; frame = null
             val controller = CameraXController(context, owner, preview,
-                onFrame = { frame = it }, onStatus = { status = it }, onPose = { pose = it }, onError = {
+                onPreviewPose = { projected = it }, onFrame = { frame = it }, onStatus = { status = it }, onPose = { pose = it }, onError = {
                     error = it; running = false; pose = null; frame = null; status = "Cámara detenida"
                 })
             controller.start(front)
-            onDispose { controller.close() }
+            onDispose { controller.close(); projected = null }
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -89,12 +97,21 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
             }) { Text("Abrir ajustes") }
         } else {
-            if (running) AndroidView(factory = { preview }, modifier = Modifier.fillMaxWidth().height(280.dp))
+            if (running) AndroidView(factory = { preview }, modifier = Modifier.fillMaxWidth().height(280.dp).onSizeChanged { previewSize = it })
             Text(status)
             Text(if (front) "Cámara frontal" else "Cámara trasera")
             frame?.let { Text("Fotograma recibido: ${it.width} × ${it.height}; rotación ${it.rotationDegrees}°; tiempo ${it.timestampMs} ms") }
             if (running) {
                 val current = pose
+                val mapped = projected?.takeIf { it.timestampMs == current?.timestampMs &&
+                    it.width == previewSize.width && it.height == previewSize.height }
+                if (mapped == null) Text("Transformación de vista no disponible")
+                else {
+                    Text("Puntos proyectados: ${mapped.points.size}; vista ${mapped.width} × ${mapped.height} px")
+                    mapped.points.firstOrNull { it.body == BodyLandmark.LEFT_KNEE }?.let {
+                        Text(String.format(Locale.ROOT, "Rodilla izquierda en vista: %.1f, %.1f px", it.x, it.y))
+                    }
+                }
                 if (current == null) Text("Esperando resultado de MediaPipe…")
                 else {
                     val quality = qualityPolicy.evaluate(current)
