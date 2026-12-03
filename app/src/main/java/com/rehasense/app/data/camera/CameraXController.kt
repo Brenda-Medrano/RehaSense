@@ -7,6 +7,9 @@ import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.view.TransformExperimental
+import androidx.camera.view.transform.ImageProxyTransformFactory
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
@@ -20,6 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One controller per visible session. Start/close must run on the main thread. */
+@androidx.annotation.OptIn(markerClass = [TransformExperimental::class])
 class CameraXController(
     private val context: Context,
     private val owner: LifecycleOwner,
@@ -27,7 +31,8 @@ class CameraXController(
     private val onFrame: (CameraFrame) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit,
-    private val onPose: (PoseFrame) -> Unit = {}
+    private val onPose: (PoseFrame) -> Unit = {},
+    private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {}
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(context)
@@ -66,6 +71,10 @@ class CameraXController(
                             ).build()).build()
                         preview = pv
                         analysis = an
+                        val transformFactory = ImageProxyTransformFactory().apply {
+                            setUsingCropRect(false)
+                            setUsingRotationDegrees(false)
+                        }
                         var lastReport = -1L
                         an.setAnalyzer(executor, CameraFrameAnalyzer({ frame ->
                             if (lastReport < 0 || frame.timestampNs - lastReport >= 250_000_000L) {
@@ -78,11 +87,27 @@ class CameraXController(
                             if (!closed.get()) {
                                 val engine = detector ?: MediaPipePoseDetector(context).also { detector = it }
                                 val pose = engine.detect(image)
-                                if (pose != null) main.execute { if (!closed.get()) onPose(pose) }
+                                if (pose != null) {
+                                    val metadata = CameraFrame(image.width, image.height,
+                                        image.imageInfo.rotationDegrees, image.imageInfo.timestamp)
+                                    val source = transformFactory.getOutputTransform(image)
+                                    main.execute {
+                                        if (!closed.get()) {
+                                            onPose(pose)
+                                            val target = view.outputTransform
+                                            onPreviewPose(if (target == null) null else
+                                                runCatching { PosePreviewMapper.map(pose, metadata, source,
+                                                    target, view.width, view.height) }.getOrNull())
+                                        }
+                                    }
+                                }
                             }
                         }))
                         pv.setSurfaceProvider(view.surfaceProvider)
-                        val camera = p.bindToLifecycle(owner, selector, pv, an)
+                        val viewport = requireNotNull(view.viewPort) { "Preview not laid out" }
+                        val group = UseCaseGroup.Builder().setViewPort(viewport)
+                            .addUseCase(pv).addUseCase(an).build()
+                        val camera = p.bindToLifecycle(owner, selector, group)
                         val state = camera.cameraInfo.cameraState
                         val listener = Observer<CameraState> { value ->
                             if (!closed.get() && value != null) {
