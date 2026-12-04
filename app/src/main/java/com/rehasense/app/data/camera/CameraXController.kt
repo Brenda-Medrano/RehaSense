@@ -9,6 +9,7 @@ import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.fusion.CameraSourceToken
 import com.rehasense.app.domain.fusion.FusionSources
+import com.rehasense.app.domain.fusion.FusionSessionCoordinator
 import com.rehasense.app.domain.biomechanics.session.BiomechanicalSessionSummary
 import com.rehasense.app.domain.repository.PoseDetectionRepository
 import android.util.Size
@@ -44,8 +45,11 @@ class CameraXController(
     private val onPerformance: (InferencePerformance) -> Unit = {},
     private val mode: VisionCaptureMode = VisionCaptureMode.STANDARD,
     private val onBiomechanics: (LiveBiomechanicsSnapshot?) -> Unit = {},
-    private val fusionSources: FusionSources? = null
+    fusionSources: FusionSources? = null,
+    private val fusionSession: FusionSessionCoordinator? = null
 ) : AutoCloseable, PoseDetectionRepository {
+    init { require(fusionSession == null || fusionSources == null || fusionSources === fusionSession.sources) }
+    private val fusionSources = fusionSession?.sources ?: fusionSources
     private val session = PoseSessionRepository()
     private val executor = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(context)
@@ -98,7 +102,7 @@ class CameraXController(
     fun start(front: Boolean) {
         check(!started && !closed.get())
         started = true
-        fusionToken = fusionSources?.beginCamera()
+        fusionToken = fusionSession?.beginCamera() ?: fusionSources?.beginCamera()
         onStatus("Abriendo cámara…")
         val future = try { ProcessCameraProvider.getInstance(context) } catch (error: Exception) {
             fail("No se pudo inicializar la cámara.")
@@ -147,7 +151,13 @@ class CameraXController(
                                     processor.process(pose)?.also { update ->
                                         // Every accepted frame, before UI latest-only delivery.
                                         fusionToken?.let { token ->
-                                            fusionSources?.acceptVision(token, update.result.processed.frame, start / 1_000_000L)
+                                            if (fusionSession != null) {
+                                                fusionSession.recordFrame(token, update.result.processed.frame,
+                                                    update.result.repetition.completedRepetitions, start / 1_000_000L,
+                                                    SystemClock.elapsedRealtime())
+                                            } else {
+                                                fusionSources?.acceptVision(token, update.result.processed.frame, start / 1_000_000L)
+                                            }
                                         }
                                     }?.snapshot
                                 }
@@ -195,8 +205,12 @@ class CameraXController(
 
     private fun closeInternal(onFinished: ((BiomechanicalSessionSummary?) -> Unit)?): Boolean {
         if (!closed.compareAndSet(false, true)) return false
-        fusionToken?.let { fusionSources?.endCamera(it) }
-        fusionToken = null
+        // A coordinated session drains its in-flight accepted frame on the worker before
+        // invalidating the token, so coverage and the original summary see the same events.
+        if (fusionSession == null) {
+            fusionToken?.let { fusionSources?.endCamera(it) }
+            fusionToken = null
+        }
         session.close()
         delivery.close()
         observer?.let { cameraState?.removeObserver(it) }
@@ -213,6 +227,10 @@ class CameraXController(
                     else biomechanics?.close()
                 } finally {
                     biomechanics = null
+                    if (fusionSession != null) {
+                        fusionToken?.let { fusionSources?.endCamera(it) }
+                        fusionToken = null
+                    }
                     try { detector?.close() } finally {
                         detector = null
                         if (onFinished != null) {
