@@ -132,6 +132,15 @@ class FusionSources(
         return PreprocessedFusionSnapshot(timed, signals.find(timed.sources.imu), signals.find(timed.match?.observation))
     }
 
+    /** Evaluate the original visual results and optional segment features atomically.
+     * No default timing evidence or placement is manufactured. This never updates repetitions.
+     */
+    @Synchronized fun analysisSnapshot(
+        nowElapsedMs: Long,
+        evidence: TemporalSyncEvidence? = null,
+        placement: ImuPlacementSelection? = null
+    ): MotionFusionResult = SensorFusionEngine.evaluate(preprocessedSnapshot(nowElapsedMs, evidence), placement)
+
     /** Both ages are evaluated on Android elapsed time supplied by the caller, never by
      * comparing the raw camera timestamp with the ESP32's uint32 clock.
      */
