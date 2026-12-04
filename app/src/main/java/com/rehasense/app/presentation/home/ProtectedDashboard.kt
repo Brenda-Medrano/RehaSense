@@ -1,6 +1,7 @@
 package com.rehasense.app.presentation.home
 
 import com.rehasense.app.presentation.pose.CameraAnalysisScreen
+import com.rehasense.app.presentation.wearable.WearableDiscoveryScreen
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -201,6 +202,7 @@ private fun RoleNavHost(
                 DashboardHome(
                     isTherapist = access == ProfileAccess.PHYSIOTHERAPIST,
                     onCamera = { navController.navigate("camera_analysis") { launchSingleTop = true } },
+                    onWearable = { navController.navigate("wearable_discovery") { launchSingleTop = true } },
                     onProfile = { navController.navigate(PROFILE) { launchSingleTop = true } },
                     onRefresh = profileViewModel::refresh,
                     onSessions = { navController.navigate(SESSIONS) { launchSingleTop = true } },
@@ -216,6 +218,13 @@ private fun RoleNavHost(
                         programs = analysisModule.rehabProgramRepository, analysisRepository = analysisModule.biomechanicalAnalysisRepository)
                 } else {
                     StatusPage(message = "Area disponible solamente para pacientes confirmados.")
+                }
+            }
+            composable("wearable_discovery") {
+                if (access == ProfileAccess.PATIENT) {
+                    WearableDiscoveryScreen(onBack = { navController.popBackStack() })
+                } else {
+                    StatusPage(message = "Área disponible solamente para pacientes confirmados.")
                 }
             }
             composable(PATIENTS) {
@@ -273,6 +282,7 @@ private fun RoleNavHost(
 private fun DashboardHome(
     isTherapist: Boolean,
     onCamera: () -> Unit,
+    onWearable: () -> Unit,
     onProfile: () -> Unit,
     onRefresh: () -> Unit,
     onSessions: () -> Unit,
@@ -310,6 +320,9 @@ private fun DashboardHome(
                 if (!isTherapist) {
                     Button(onClick = onCamera, modifier = Modifier.fillMaxWidth()) {
                         Text("Análisis corporal")
+                    }
+                    Button(onClick = onWearable, modifier = Modifier.fillMaxWidth()) {
+                        Text("Buscar wearable")
                     }
                 }
                 Button(onClick = onSessions, modifier = Modifier.fillMaxWidth()) {
