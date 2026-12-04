@@ -26,7 +26,7 @@ data class FusionSourceSnapshot(
 
 /** One instance per future rehabilitation session. Camera worker and BLE main thread may both
  * submit; short synchronized operations make snapshots atomic. No Android, I/O, UI or BLE
- * dependency. Only the newest observation per source is retained; P04 adds temporal buffering.
+ * dependency. The latest source snapshot remains independent of bounded temporal history.
  * This class never starts or stops the existing camera, BLE client or repetition engine.
  */
 class FusionSources(
@@ -43,6 +43,7 @@ class FusionSources(
     private var imu: ImuFusionObservation? = null
     private var imuEventTime: Long? = null
     private var imuState = ImuDataQuality.DISCONNECTED
+    private val temporal = TemporalSynchronizer()
 
     @Synchronized fun beginCamera(): CameraSourceToken = CameraSourceToken(UUID.randomUUID().toString()).also {
         cameraToken = it; vision = null; visionIngress = null
@@ -69,6 +70,7 @@ class FusionSources(
         return ImuSourceToken(deviceId, UUID.randomUUID().toString()).also {
             imuToken = it; imuNode = null; imu = null; imuEventTime = null
             imuState = ImuDataQuality.WAITING_FOR_DATA
+            temporal.clear()
         }
     }
 
@@ -76,6 +78,7 @@ class FusionSources(
         if (imuToken !== token) return
         imuToken = null; imuNode = null; imu = null; imuEventTime = null
         imuState = ImuDataQuality.DISCONNECTED
+        temporal.clear()
     }
 
     /** GATT has already decoded the V1 packet and applied its sequence/gap policy. The source
@@ -94,6 +97,7 @@ class FusionSources(
         imuState = if (sample.calibrated) ImuDataQuality.VALID else ImuDataQuality.UNCALIBRATED
         // Uncalibrated packets cannot enter the usable observation path.
         imu = observation.takeIf { sample.calibrated }
+        if (sample.calibrated) temporal.record(observation) else temporal.clear()
         return true
     }
 
@@ -101,7 +105,14 @@ class FusionSources(
     @Synchronized fun markImuInvalid(token: ImuSourceToken, arrivalElapsedMs: Long) {
         if (imuToken !== token || arrivalElapsedMs < 0 || imuEventTime?.let { arrivalElapsedMs < it } == true) return
         imu = null; imuEventTime = arrivalElapsedMs; imuState = ImuDataQuality.INVALID
+        temporal.clear()
     }
+
+    /** Evaluate capture-time association only with verified per-stream evidence.
+     * A failed association never changes the source snapshot or the repetition engine.
+     */
+    @Synchronized fun temporalSnapshot(nowElapsedMs: Long, evidence: TemporalSyncEvidence? = null): TemporalFusionSnapshot =
+        temporal.evaluate(snapshot(nowElapsedMs), nowElapsedMs, freshness, evidence)
 
     /** Both ages are evaluated on Android elapsed time supplied by the caller, never by
      * comparing the raw camera timestamp with the ESP32's uint32 clock.
