@@ -41,6 +41,12 @@ import kotlinx.coroutines.delay
 import com.rehasense.app.data.camera.InferencePerformance
 import com.rehasense.app.data.camera.PoseResultFreshness
 import com.rehasense.app.data.camera.VisionCaptureMode
+import com.rehasense.app.domain.fusion.FusionSessionCoordinator
+import com.rehasense.app.domain.fusion.FusionSessionSummary
+import com.rehasense.app.domain.fusion.SessionMode
+import com.rehasense.app.presentation.fusion.FusionModeSelector
+import com.rehasense.app.presentation.fusion.FusionSessionPanel
+import com.rehasense.app.presentation.fusion.FusionSummaryPanel
 
 @Composable
 fun CameraAnalysisScreen(
@@ -68,6 +74,13 @@ fun CameraAnalysisScreen(
     var expired by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(VisionCaptureMode.STANDARD) }
     var activeController by remember { mutableStateOf<CameraXController?>(null) }
+    var requestedMode by remember { mutableStateOf(SessionMode.CAMERA_ONLY) }
+    var activeFusion by remember { mutableStateOf<FusionSessionCoordinator?>(null) }
+    var finalFusion by remember { mutableStateOf<FusionSessionSummary?>(null) }
+    // Read the clock inside the same monitor used by the camera worker.
+    fun sealFusion(coordinator: FusionSessionCoordinator): FusionSessionSummary = synchronized(coordinator.sources) {
+        coordinator.finish(SystemClock.elapsedRealtime())
+    }
     var summaryRequest by remember { mutableStateOf<Any?>(null) }
     var finalSummary by remember { mutableStateOf<BiomechanicalSessionSummary?>(null) }
     var finalMessage by remember { mutableStateOf<String?>(null) }
@@ -77,7 +90,9 @@ fun CameraAnalysisScreen(
     }
     fun stopCamera(keepFinalization: Boolean = false) {
         if (!keepFinalization) {
-            summaryRequest = null; finalSummary = null; finalMessage = null
+            summaryRequest = null; finalSummary = null; finalMessage = null; finalFusion = null
+            activeFusion?.let { sealFusion(it) }
+            activeFusion = null
         }
         running = false
         clearResults()
@@ -91,19 +106,24 @@ fun CameraAnalysisScreen(
             finalMessage = "No hay un análisis disponible."
             return
         }
+        val coordinator = activeFusion
         val request = Any()
         summaryRequest = request
-        finalSummary = null; finalMessage = null
+        finalSummary = null; finalMessage = null; finalFusion = null
         val accepted = controller.finishAnalysis { summary ->
             if (summaryRequest === request) {
                 summaryRequest = null
                 finalSummary = summary
+                finalFusion = coordinator?.let { sealFusion(it) }
+                if (activeFusion === coordinator) activeFusion = null
                 if (summary == null) finalMessage = "No hubo mediciones válidas para resumir."
             }
         }
         stopCamera(keepFinalization = true)
         if (!accepted) {
             summaryRequest = null
+            coordinator?.let { sealFusion(it) }
+            if (activeFusion === coordinator) activeFusion = null
             finalMessage = "El análisis ya estaba cerrado."
         }
     }
@@ -140,6 +160,8 @@ fun CameraAnalysisScreen(
         owner.lifecycle.addObserver(observer)
         onDispose {
             summaryRequest = null
+            activeFusion?.let { sealFusion(it) }
+            activeFusion = null
             owner.lifecycle.removeObserver(observer)
         }
     }
@@ -148,12 +170,14 @@ fun CameraAnalysisScreen(
         scaleType = PreviewView.ScaleType.FIT_CENTER
     } }
     if (running && granted && previewSize.width > 0 && previewSize.height > 0) {
-        DisposableEffect(owner, preview, front, previewSize, orientation, mode) {
+        DisposableEffect(owner, preview, front, previewSize, orientation, mode, requestedMode) {
             clearResults()
+            val coordinator = FusionSessionCoordinator(requestedMode, SystemClock.elapsedRealtime())
+            activeFusion = coordinator
             val controller = CameraXController(context, owner, preview,
                 onPerformance = { performance = it; expired = false },
                 onPreviewPose = { projected = it }, onFrame = { frame = it },
-                onStatus = { status = it }, mode = mode,
+                onStatus = { status = it }, mode = mode, fusionSession = coordinator,
                 onBiomechanics = { if (running && granted && !expired) biomechanics = it })
             val subscription = controller.observe(
                 onFrame = { pose = it },
@@ -164,7 +188,15 @@ fun CameraAnalysisScreen(
             onDispose {
                 if (activeController === controller) activeController = null
                 try { subscription.close() } finally {
-                    try { controller.close() } finally { clearResults() }
+                    try { controller.close() } finally {
+                        // Explicit finish drains the worker first; keep BLE alive until its callback.
+                        // All other exits discard this analysis and seal the old coordinator.
+                        if (summaryRequest == null || activeFusion !== coordinator) {
+                            sealFusion(coordinator)
+                            if (activeFusion === coordinator) activeFusion = null
+                        }
+                        clearResults()
+                    }
                 }
             }
         }
@@ -181,6 +213,9 @@ fun CameraAnalysisScreen(
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
             }) { Text("Abrir ajustes") }
         } else {
+            if (!running && summaryRequest == null) {
+                FusionModeSelector(requestedMode, onSelect = { requestedMode = it })
+            }
             if (running) {
                 Box(Modifier.fillMaxWidth().height(280.dp).onSizeChanged { previewSize = it }) {
                     AndroidView(factory = { preview }, modifier = Modifier.matchParentSize())
@@ -190,6 +225,11 @@ fun CameraAnalysisScreen(
                 Text("Ejercicio: sentadilla (demostración). Al reiniciar la cámara o cambiar la orientación se reinicia el análisis.",
                     style = MaterialTheme.typography.bodySmall)
                 BiomechanicalMetricsPanel(if (expired) null else biomechanics)
+            }
+            activeFusion?.let { coordinator ->
+                key(coordinator) {
+                    FusionSessionPanel(coordinator, controlsEnabled = running && summaryRequest == null)
+                }
             }
             Text(status)
             Text(if (front) "Cámara frontal" else "Cámara trasera")
@@ -246,17 +286,18 @@ fun CameraAnalysisScreen(
             Text(if (mode == VisionCaptureMode.STANDARD) "Modo estándar (hasta 10 FPS)" else "Modo de menor carga (hasta 5 FPS)")
             OutlinedButton(onClick = {
                 mode = if (mode == VisionCaptureMode.STANDARD) VisionCaptureMode.LOW_LOAD else VisionCaptureMode.STANDARD
-            }, enabled = !running) { Text("Cambiar modo de procesamiento") }
+            }, enabled = !running && summaryRequest == null) { Text("Cambiar modo de procesamiento") }
             Button(onClick = {
-                summaryRequest = null; finalSummary = null; finalMessage = null
+                summaryRequest = null; finalSummary = null; finalMessage = null; finalFusion = null
                 error = null; clearResults(); previewSize = IntSize.Zero
                 status = "Preparando cámara…"; running = true
             }, enabled = !running && summaryRequest == null) { Text("Iniciar cámara") }
             OutlinedButton(onClick = { finishCamera() }, enabled = running) { Text("Finalizar análisis") }
-            OutlinedButton(onClick = { front = !front; clearResults(); error = null }, enabled = !running) { Text("Cambiar cámara") }
+            OutlinedButton(onClick = { front = !front; clearResults(); error = null }, enabled = !running && summaryRequest == null) { Text("Cambiar cámara") }
         }
         if (summaryRequest != null) Text("Preparando resumen final…")
         finalMessage?.let { Text(it) }
+        finalFusion?.let { FusionSummaryPanel(it) }
         finalSummary?.let {
             FinalBiomechanicsSummaryPanel(it)
             if(uid != null && programs != null && analysisRepository != null) {
