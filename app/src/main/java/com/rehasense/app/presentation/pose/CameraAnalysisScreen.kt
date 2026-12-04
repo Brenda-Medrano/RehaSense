@@ -1,6 +1,7 @@
 package com.rehasense.app.presentation.pose
 
 import android.Manifest
+import android.os.SystemClock
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -32,6 +33,9 @@ import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.pose.PoseQualityPolicy
 import com.rehasense.app.domain.pose.PoseQualityState
 import java.util.Locale
+import kotlinx.coroutines.delay
+import com.rehasense.app.data.camera.InferencePerformance
+import com.rehasense.app.data.camera.PoseResultFreshness
 
 @Composable
 fun CameraAnalysisScreen(onBack: () -> Unit) {
@@ -49,6 +53,22 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var pose by remember { mutableStateOf<PoseFrame?>(null) }
     val qualityPolicy = remember { PoseQualityPolicy() }
+    var performance by remember { mutableStateOf<InferencePerformance?>(null) }
+    var expired by remember { mutableStateOf(false) }
+    LaunchedEffect(running, granted, front, previewSize, orientation, owner) {
+        if (running && granted) {
+            while (true) {
+                delay(200L)
+                val latest = performance
+                if (latest != null && !expired && !PoseResultFreshness.isFresh(
+                        latest.completedAtNs, SystemClock.elapsedRealtimeNanos())) {
+                    expired = true
+                    pose = null
+                    projected = null
+                }
+            }
+        }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         granted = allowed
         if (!allowed) error = "Permiso de cámara no concedido."
@@ -77,12 +97,14 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     if (running && granted && previewSize.width > 0 && previewSize.height > 0) {
         DisposableEffect(owner, preview, front, previewSize, orientation) {
             projected = null; pose = null; frame = null
+            performance = null; expired = false
             val controller = CameraXController(context, owner, preview,
+                onPerformance = { performance = it; expired = false },
                 onPreviewPose = { projected = it }, onFrame = { frame = it }, onStatus = { status = it }, onPose = { pose = it }, onError = {
                     error = it; running = false; pose = null; frame = null; status = "Cámara detenida"
                 })
             controller.start(front)
-            onDispose { controller.close(); projected = null }
+            onDispose { controller.close(); projected = null; performance = null; expired = false }
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -109,6 +131,17 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
             frame?.let { Text("Fotograma recibido: ${it.width} × ${it.height}; rotación ${it.rotationDegrees}°; tiempo ${it.timestampMs} ms") }
             if (running) {
                 val current = pose
+                if (expired) Text("Sin resultados recientes; esperando nueva inferencia.")
+                val stats = performance
+                if (stats != null && !expired) {
+                    Text("Rendimiento de detección", style = MaterialTheme.typography.titleMedium)
+                    Text(String.format(Locale.ROOT, "Modelo: %.1f ms · Procesamiento: %.1f ms",
+                        stats.meanModelMs, stats.meanPipelineMs))
+                    Text(stats.resultsPerSecond?.let {
+                        String.format(Locale.ROOT, "Resultados: %.1f FPS", it)
+                    } ?: "Resultados: calculando FPS…")
+                    Text("Analizados: ${stats.analyzed} · Procesados: ${stats.completed} · Omitidos: ${stats.skipped}")
+                }
                 LowerBodyQualityPanel(LowerBodyGuidance.evaluate(current, projected, previewSize.width, previewSize.height))
                 val mapped = projected?.takeIf { it.timestampMs == current?.timestampMs &&
                     it.width == previewSize.width && it.height == previewSize.height }
