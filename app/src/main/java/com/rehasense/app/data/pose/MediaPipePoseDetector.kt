@@ -3,6 +3,7 @@ package com.rehasense.app.data.pose
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.os.SystemClock
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
@@ -23,9 +24,12 @@ internal class MediaPipePoseDetector(context: Context) : AutoCloseable {
             .setMinTrackingConfidence(0.5f)
             .build())
     private var lastTimestamp = -1L
+    var lastModelDurationNs: Long? = null
+        private set
 
     /** Null means skipped frame, not absence of a pose. */
     fun detect(image: ImageProxy): PoseFrame? {
+        lastModelDurationNs = null
         val timestamp = image.imageInfo.timestamp / 1_000_000L
         if (timestamp <= lastTimestamp || (lastTimestamp >= 0 && timestamp - lastTimestamp < 100L)) return null
         lastTimestamp = timestamp
@@ -46,7 +50,9 @@ internal class MediaPipePoseDetector(context: Context) : AutoCloseable {
             throw error
         }
         try {
+            val modelStart = SystemClock.elapsedRealtimeNanos()
             val result = detector.detectForVideo(mpImage, timestamp)
+            lastModelDurationNs = SystemClock.elapsedRealtimeNanos() - modelStart
             val points = result.landmarks().firstOrNull().orEmpty().map {
                 RawPosePoint(it.x(), it.y(), it.z(), it.visibility().orElse(null), it.presence().orElse(null))
             }

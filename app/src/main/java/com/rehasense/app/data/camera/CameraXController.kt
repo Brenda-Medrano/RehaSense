@@ -1,6 +1,8 @@
 package com.rehasense.app.data.camera
 
 import android.content.Context
+import android.os.SystemClock
+import androidx.camera.view.transform.OutputTransform
 import com.rehasense.app.data.pose.MediaPipePoseDetector
 import com.rehasense.app.domain.pose.PoseFrame
 import android.util.Size
@@ -32,11 +34,32 @@ class CameraXController(
     private val onStatus: (String) -> Unit,
     private val onError: (String) -> Unit,
     private val onPose: (PoseFrame) -> Unit = {},
-    private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {}
+    private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {},
+    private val onPerformance: (InferencePerformance) -> Unit = {}
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(context)
     private val closed = AtomicBoolean(false)
+    private data class PendingPose(
+        val pose: PoseFrame,
+        val metadata: CameraFrame,
+        val source: OutputTransform,
+        val performance: InferencePerformance
+    )
+    private val performanceTracker = InferencePerformanceTracker()
+    private val delivery = LatestResultDispatcher<PendingPose>(main) { result ->
+        if (!closed.get() && PoseResultFreshness.isFresh(
+                result.performance.completedAtNs, SystemClock.elapsedRealtimeNanos())) {
+            val target = view.outputTransform
+            val mapped = if (target == null) null else runCatching {
+                PosePreviewMapper.map(result.pose, result.metadata, result.source,
+                    target, view.width, view.height)
+            }.getOrNull()
+            onPose(result.pose)
+            onPreviewPose(mapped)
+            onPerformance(result.performance)
+        }
+    }
     private var provider: ProcessCameraProvider? = null
     private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
@@ -86,20 +109,15 @@ class CameraXController(
                         }, onImage = { image ->
                             if (!closed.get()) {
                                 val engine = detector ?: MediaPipePoseDetector(context).also { detector = it }
+                                val start = SystemClock.elapsedRealtimeNanos()
                                 val pose = engine.detect(image)
-                                if (pose != null) {
+                                val end = SystemClock.elapsedRealtimeNanos()
+                                val stats = performanceTracker.record(start, end, engine.lastModelDurationNs)
+                                if (pose != null && stats != null) {
                                     val metadata = CameraFrame(image.width, image.height,
                                         image.imageInfo.rotationDegrees, image.imageInfo.timestamp)
                                     val source = transformFactory.getOutputTransform(image)
-                                    main.execute {
-                                        if (!closed.get()) {
-                                            onPose(pose)
-                                            val target = view.outputTransform
-                                            onPreviewPose(if (target == null) null else
-                                                runCatching { PosePreviewMapper.map(pose, metadata, source,
-                                                    target, view.width, view.height) }.getOrNull())
-                                        }
-                                    }
+                                    delivery.submit(PendingPose(pose, metadata, source, stats))
                                 }
                             }
                         }))
@@ -133,6 +151,7 @@ class CameraXController(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        delivery.close()
         observer?.let { cameraState?.removeObserver(it) }
         analysis?.clearAnalyzer()
         val cases = listOfNotNull(preview, analysis).toTypedArray()
