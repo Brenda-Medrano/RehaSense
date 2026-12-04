@@ -19,6 +19,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rehasense.app.data.wearable.DiscoveryState
 import com.rehasense.app.data.wearable.WearableScanner
+import com.rehasense.app.data.wearable.WearableGattClient
+import com.rehasense.app.data.wearable.WearableLinkState
+import java.util.Locale
 
 @Composable
 fun WearableDiscoveryScreen(onBack: () -> Unit) {
@@ -26,6 +29,8 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
     val owner = LocalLifecycleOwner.current
     var state by remember { mutableStateOf<DiscoveryState>(DiscoveryState.Idle) }
     val scanner = remember(context) { WearableScanner(context) { state = it } }
+    var link by remember { mutableStateOf<WearableLinkState>(WearableLinkState.Idle) }
+    val client = remember(context) { WearableGattClient(context) { link = it } }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (scanner.missingPermissions().isEmpty()) scanner.start()
         else state = DiscoveryState.MissingPermissions
@@ -33,22 +38,24 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
     val enableBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         scanner.start()
     }
-    DisposableEffect(scanner, owner) {
+    DisposableEffect(scanner, client, owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) scanner.stop()
+            if (event == Lifecycle.Event.ON_STOP) { scanner.stop(); client.disconnect() }
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
             owner.lifecycle.removeObserver(observer)
             scanner.stop()
+            client.disconnect()
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        TextButton(onClick = { scanner.stop(); onBack() }) { Text("Volver") }
+        TextButton(onClick = { scanner.stop(); client.disconnect(); onBack() }) { Text("Volver") }
         Text("Wearable", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.secondary)
-        Text("Busca el ESP32 de RehaSense. En este parche solo se detecta el dispositivo; todavía no se conecta.")
-        Button(modifier = Modifier.fillMaxWidth(), enabled = state !is DiscoveryState.Scanning, onClick = {
+        Text("Busca y conecta el ESP32 de RehaSense para recibir datos de movimiento.")
+        Button(modifier = Modifier.fillMaxWidth(), enabled = state !is DiscoveryState.Scanning && (link is WearableLinkState.Idle || link is WearableLinkState.Error), onClick = {
+            client.disconnect()
             val missing = scanner.missingPermissions()
             if (missing.isNotEmpty()) permissions.launch(missing.toTypedArray()) else scanner.start()
         }) { Text("Buscar wearable") }
@@ -86,7 +93,28 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
                     Text(current.name)
                     Text("Dirección: ${current.address}")
                     Text("Señal: ${current.rssi} dBm")
-                    Text("Detectado · no conectado")
+                    when (val connection = link) {
+                        WearableLinkState.Idle -> Text("Detectado · no conectado")
+                        WearableLinkState.Connecting -> Text("Conectando…")
+                        WearableLinkState.Discovering -> Text("Descubriendo servicios…")
+                        WearableLinkState.Subscribing -> Text("Habilitando notificaciones…")
+                        WearableLinkState.WaitingForData -> Text("Conectado · esperando datos")
+                        is WearableLinkState.Error -> Text(connection.message, color = MaterialTheme.colorScheme.error)
+                        is WearableLinkState.Receiving -> {
+                            val p = connection.sample
+                            Text("Conectado · recibiendo datos")
+                            Text("Nodo: ${p.node} · Secuencia: ${p.sequence} · Tiempo ESP32: ${p.timestampMs} ms")
+                            Text(if (p.calibrated) "Giroscopio compensado" else "Giroscopio sin compensar")
+                            Text(String.format(Locale.US, "AX %.3f   AY %.3f   AZ %.3f m/s²", p.ax, p.ay, p.az))
+                            Text(String.format(Locale.US, "GX %.2f   GY %.2f   GZ %.2f °/s", p.gx, p.gy, p.gz))
+                            Text("Recibidas válidas: ${connection.received} · Inválidas: ${connection.invalid}")
+                        }
+                    }
+                    if (link is WearableLinkState.Idle || link is WearableLinkState.Error) {
+                        Button(onClick = { client.connect(current.address) }) { Text("Conectar") }
+                    } else {
+                        OutlinedButton(onClick = client::disconnect) { Text("Desconectar") }
+                    }
                 }
             }
         }
