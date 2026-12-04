@@ -214,8 +214,9 @@ service cloud.firestore {
     }
 
     // Stage 4 P12-B: only explicit aggregate v1 estimates, separate from completed sessions.
+    // Build the repeated key sets once; exact equality still rejects missing and extra fields.
     function analysisKeys(value, keys) {
-      return value is map && value.keys().hasOnly(keys) && value.keys().hasAll(keys);
+      return value is map && value.keys().toSet() == keys.toSet();
     }
     function analysisCount(value, maximum) {
       return value is int && value >= 0 && value <= maximum;
@@ -223,41 +224,52 @@ service cloud.firestore {
     function analysisNumber(value, maximum) {
       return value is number && value >= 0 && value <= maximum;
     }
-    // Validate bounded scalar fields and availability; Kotlin also checks arithmetic consistency.
-    // Avoid redundant arithmetic checks over all nine maps in a single Rules evaluation.
-    function analysisJoint(j, convention, total, observedMs) {
-      return analysisKeys(j, ['convention','minimumDegrees','maximumDegrees','romDegrees',
-        'validSamples','invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
-        'meanSpeedDegreesPerSecond','peakSpeedDegreesPerSecond'])
+    function analysisJoint(j, convention, total, observedMs, expectedKeys) {
+      let valid = j.validSamples;
+      let invalid = j.invalidSamples;
+      let intervals = j.validIntervals;
+      let covered = j.coveredDurationMs;
+      let lo = j.minimumDegrees;
+      let hi = j.maximumDegrees;
+      return j is map && j.keys().toSet() == expectedKeys
         && j.convention == convention
-        && analysisCount(j.validSamples,total) && analysisCount(j.invalidSamples,total)
-        && j.validSamples + j.invalidSamples == total
+        // Nonnegative integers summing to total are individually bounded by total.
+        && valid is int && invalid is int && valid >= 0 && invalid >= 0 && valid + invalid == total
         && analysisCount(j.discontinuitySamples,total)
-        && analysisCount(j.validIntervals,j.validSamples) && analysisCount(j.coveredDurationMs,observedMs)
-        && (j.validSamples == 0 ? j.minimumDegrees == null && j.maximumDegrees == null :
-          analysisNumber(j.minimumDegrees,180) && analysisNumber(j.maximumDegrees,180) && j.minimumDegrees <= j.maximumDegrees)
-        && (j.validSamples < 2 ? j.romDegrees == null : analysisNumber(j.romDegrees,180))
-        && (j.validIntervals == 0 ? j.coveredDurationMs == 0 && j.meanSpeedDegreesPerSecond == null && j.peakSpeedDegreesPerSecond == null :
-          j.coveredDurationMs > 0 && analysisNumber(j.meanSpeedDegreesPerSecond,720.000001) && analysisNumber(j.peakSpeedDegreesPerSecond,720.000001));
+        && analysisCount(intervals,valid) && analysisCount(covered,observedMs)
+        && (valid == 0 ? lo == null && hi == null :
+          lo is number && hi is number && lo >= 0 && hi <= 180 && lo <= hi)
+        && (valid < 2 ? j.romDegrees == null : analysisNumber(j.romDegrees,180))
+        && (intervals == 0 ? covered == 0 && j.meanSpeedDegreesPerSecond == null && j.peakSpeedDegreesPerSecond == null :
+          covered > 0 && analysisNumber(j.meanSpeedDegreesPerSecond,720.000001) && analysisNumber(j.peakSpeedDegreesPerSecond,720.000001));
     }
-    function analysisPair(b, convention, total, observedMs) {
-      return analysisKeys(b, ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
-        'rightRomDegrees','romDifferenceDegrees','pairedIntervals','pairedDurationMs',
-        'meanSpeedDifferenceDegreesPerSecond','activeDurationDifferenceMs'])
+    function analysisPair(b, convention, total, observedMs, expectedKeys) {
+      let paired = b.pairedAngleSamples;
+      let unpaired = b.unpairedAngleSamples;
+      let intervals = b.pairedIntervals;
+      let covered = b.pairedDurationMs;
+      return b is map && b.keys().toSet() == expectedKeys
         && b.convention == convention
-        && analysisCount(b.pairedAngleSamples,total) && analysisCount(b.unpairedAngleSamples,total)
-        && b.pairedAngleSamples + b.unpairedAngleSamples == total
-        && analysisCount(b.pairedIntervals,b.pairedAngleSamples) && analysisCount(b.pairedDurationMs,observedMs)
-        && (b.pairedAngleSamples < 2 ? b.leftRomDegrees == null && b.rightRomDegrees == null && b.romDifferenceDegrees == null :
+        && paired is int && unpaired is int && paired >= 0 && unpaired >= 0 && paired + unpaired == total
+        && analysisCount(intervals,paired) && analysisCount(covered,observedMs)
+        && (paired < 2 ? b.leftRomDegrees == null && b.rightRomDegrees == null && b.romDifferenceDegrees == null :
           analysisNumber(b.leftRomDegrees,180) && analysisNumber(b.rightRomDegrees,180) && analysisNumber(b.romDifferenceDegrees,180))
-        && (b.pairedIntervals == 0 ? b.pairedDurationMs == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null :
-          b.pairedDurationMs > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001) && analysisCount(b.activeDurationDifferenceMs,b.pairedDurationMs));
+        && (intervals == 0 ? covered == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null :
+          covered > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001) && analysisCount(b.activeDurationDifferenceMs,covered));
     }
     function validAnalysis(s, analysisId) {
       let total = s.acceptedFrames;
       let observedMs = s.observedDurationMs;
       let segment = 'SEGMENT_ANGLE';
       let knee = 'KNEE_FLEXION_FROM_EXTENSION';
+      let joints = s.joints;
+      let bilateral = s.bilateral;
+      let jointKeys = ['convention','minimumDegrees','maximumDegrees','romDegrees','validSamples',
+        'invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
+        'meanSpeedDegreesPerSecond','peakSpeedDegreesPerSecond'].toSet();
+      let pairKeys = ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
+        'rightRomDegrees','romDifferenceDegrees','pairedIntervals','pairedDurationMs',
+        'meanSpeedDifferenceDegreesPerSecond','activeDurationDifferenceMs'].toSet();
       return analysisKeys(s,['schemaVersion','analysisId','exerciseId','method','observedDurationMs','acceptedFrames',
           'validFrames','partialFrames','unavailableFrames','completedRepetitions','joints','bilateral'])
         && analysisId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
@@ -267,17 +279,18 @@ service cloud.firestore {
         && analysisCount(s.validFrames,total) && analysisCount(s.partialFrames,total) && analysisCount(s.unavailableFrames,total)
         && s.validFrames + s.partialFrames > 0 && s.validFrames + s.partialFrames + s.unavailableFrames == total
         && analysisCount(s.completedRepetitions,total)
-        && analysisKeys(s.joints,['LEFT_HIP','RIGHT_HIP','LEFT_KNEE','RIGHT_KNEE','LEFT_ANKLE','RIGHT_ANKLE'])
-        && analysisKeys(s.bilateral,['HIP','KNEE','ANKLE'])
-        && analysisJoint(s.joints.LEFT_HIP,segment,total,observedMs) && analysisJoint(s.joints.RIGHT_HIP,segment,total,observedMs)
-        && analysisJoint(s.joints.LEFT_KNEE,knee,total,observedMs) && analysisJoint(s.joints.RIGHT_KNEE,knee,total,observedMs)
-        && analysisJoint(s.joints.LEFT_ANKLE,segment,total,observedMs) && analysisJoint(s.joints.RIGHT_ANKLE,segment,total,observedMs)
-        && analysisPair(s.bilateral.HIP,segment,total,observedMs) && analysisPair(s.bilateral.KNEE,knee,total,observedMs)
-        && analysisPair(s.bilateral.ANKLE,segment,total,observedMs);
+        && analysisKeys(joints,['LEFT_HIP','RIGHT_HIP','LEFT_KNEE','RIGHT_KNEE','LEFT_ANKLE','RIGHT_ANKLE'])
+        && analysisKeys(bilateral,['HIP','KNEE','ANKLE'])
+        && analysisJoint(joints.LEFT_HIP,segment,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_HIP,segment,total,observedMs,jointKeys)
+        && analysisJoint(joints.LEFT_KNEE,knee,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_KNEE,knee,total,observedMs,jointKeys)
+        && analysisJoint(joints.LEFT_ANKLE,segment,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_ANKLE,segment,total,observedMs,jointKeys)
+        && analysisPair(bilateral.HIP,segment,total,observedMs,pairKeys) && analysisPair(bilateral.KNEE,knee,total,observedMs,pairKeys)
+        && analysisPair(bilateral.ANKLE,segment,total,observedMs,pairKeys);
     }
     function canWriteAnalysis(patientUid, programId) {
       let program = get(programPath(patientUid, programId)).data;
-      return owner(patientUid) && activePatient(patientUid) && activeProgram(patientUid,programId)
+      return owner(patientUid) && activePatient(patientUid)
+        && program.status == 'ACTIVE' && program.patientUid == patientUid
         && program.exerciseIds is list && 'squat_demo' in program.exerciseIds
         && publishedExercise('squat_demo') && verifiedTherapist(program.therapistUid)
         && activeLink(patientUid,program.therapistUid);

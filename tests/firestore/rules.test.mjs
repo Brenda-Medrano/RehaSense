@@ -535,3 +535,26 @@ test('S4 P12-B accepts nonempty ROM and speed intervals in all joints and pairs'
     romDifferenceDegrees:0,pairedIntervals:1,pairedDurationMs:100,meanSpeedDifferenceDegreesPerSecond:0,activeDurationDifferenceMs:0});
   await assertSucceeds(setDoc(analysis(patient()),data));
 });
+
+
+// Budget regression: a valid write in the same test prevents false success due to blanket denial.
+test('S4 P12-B all six joints reject invalid numeric types and missing keys', async () => {
+  await setupAnalysis();
+  for (const key of Object.keys(aggregate().summary.joints)) {
+    const bad = aggregate(); bad.summary.joints[key].validSamples = '1';
+    await assertFails(setDoc(analysis(patient()),bad));
+    const missing = aggregate(); delete missing.summary.joints[key].romDegrees;
+    await assertFails(setDoc(analysis(patient()),missing));
+  }
+  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+});
+test('S4 P12-B all three bilateral maps reject extra keys and invalid counts', async () => {
+  await setupAnalysis();
+  for (const key of Object.keys(aggregate().summary.bilateral)) {
+    const bad = aggregate(); bad.summary.bilateral[key].unpairedAngleSamples = -1;
+    await assertFails(setDoc(analysis(patient()),bad));
+    const extra = aggregate(); extra.summary.bilateral[key].raw = [];
+    await assertFails(setDoc(analysis(patient()),extra));
+  }
+  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+});
