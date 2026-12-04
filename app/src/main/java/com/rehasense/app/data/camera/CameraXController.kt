@@ -7,6 +7,8 @@ import com.rehasense.app.data.pose.MediaPipePoseDetector
 import com.rehasense.app.data.biomechanics.CameraBiomechanicsProcessor
 import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.PoseFrame
+import com.rehasense.app.domain.fusion.CameraSourceToken
+import com.rehasense.app.domain.fusion.FusionSources
 import com.rehasense.app.domain.biomechanics.session.BiomechanicalSessionSummary
 import com.rehasense.app.domain.repository.PoseDetectionRepository
 import android.util.Size
@@ -41,7 +43,8 @@ class CameraXController(
     private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {},
     private val onPerformance: (InferencePerformance) -> Unit = {},
     private val mode: VisionCaptureMode = VisionCaptureMode.STANDARD,
-    private val onBiomechanics: (LiveBiomechanicsSnapshot?) -> Unit = {}
+    private val onBiomechanics: (LiveBiomechanicsSnapshot?) -> Unit = {},
+    private val fusionSources: FusionSources? = null
 ) : AutoCloseable, PoseDetectionRepository {
     private val session = PoseSessionRepository()
     private val executor = Executors.newSingleThreadExecutor()
@@ -76,6 +79,7 @@ class CameraXController(
     private var cameraState: LiveData<CameraState>? = null
     private var observer: Observer<CameraState>? = null
     private var started = false
+    @Volatile private var fusionToken: CameraSourceToken? = null
     // Only accessed on the single analysis executor.
     private var detector: MediaPipePoseDetector? = null
     private var biomechanics: CameraBiomechanicsProcessor? = null
@@ -94,6 +98,7 @@ class CameraXController(
     fun start(front: Boolean) {
         check(!started && !closed.get())
         started = true
+        fusionToken = fusionSources?.beginCamera()
         onStatus("Abriendo cámara…")
         val future = try { ProcessCameraProvider.getInstance(context) } catch (error: Exception) {
             fail("No se pudo inicializar la cámara.")
@@ -139,7 +144,12 @@ class CameraXController(
                                 // before latest-only UI delivery. Null means intentionally skipped.
                                 val snapshot = if (pose == null || closed.get()) null else {
                                     val processor = biomechanics ?: CameraBiomechanicsProcessor().also { biomechanics = it }
-                                    processor.process(pose)?.snapshot
+                                    processor.process(pose)?.also { update ->
+                                        // Every accepted frame, before UI latest-only delivery.
+                                        fusionToken?.let { token ->
+                                            fusionSources?.acceptVision(token, update.result.processed.frame, start / 1_000_000L)
+                                        }
+                                    }?.snapshot
                                 }
                                 val end = SystemClock.elapsedRealtimeNanos()
                                 val stats = performanceTracker.record(start, end, engine.lastModelDurationNs)
@@ -185,6 +195,8 @@ class CameraXController(
 
     private fun closeInternal(onFinished: ((BiomechanicalSessionSummary?) -> Unit)?): Boolean {
         if (!closed.compareAndSet(false, true)) return false
+        fusionToken?.let { fusionSources?.endCamera(it) }
+        fusionToken = null
         session.close()
         delivery.close()
         observer?.let { cameraState?.removeObserver(it) }
