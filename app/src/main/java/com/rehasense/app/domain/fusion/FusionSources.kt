@@ -31,7 +31,8 @@ data class FusionSourceSnapshot(
  */
 class FusionSources(
     private val requestedMode: SessionMode,
-    private val freshness: SourceFreshnessPolicy = SourceFreshnessPolicy()
+    private val freshness: SourceFreshnessPolicy = SourceFreshnessPolicy(),
+    preprocessing: ImuPreprocessingPolicy = ImuPreprocessingPolicy()
 ) {
     val imuRequested: Boolean get() = requestedMode.imuRequested
 
@@ -44,6 +45,7 @@ class FusionSources(
     private var imuEventTime: Long? = null
     private var imuState = ImuDataQuality.DISCONNECTED
     private val temporal = TemporalSynchronizer()
+    private val signals = ImuSignalPreprocessor(preprocessing)
 
     @Synchronized fun beginCamera(): CameraSourceToken = CameraSourceToken(UUID.randomUUID().toString()).also {
         cameraToken = it; vision = null; visionIngress = null
@@ -70,7 +72,7 @@ class FusionSources(
         return ImuSourceToken(deviceId, UUID.randomUUID().toString()).also {
             imuToken = it; imuNode = null; imu = null; imuEventTime = null
             imuState = ImuDataQuality.WAITING_FOR_DATA
-            temporal.clear()
+            temporal.clear(); signals.clear()
         }
     }
 
@@ -78,7 +80,7 @@ class FusionSources(
         if (imuToken !== token) return
         imuToken = null; imuNode = null; imu = null; imuEventTime = null
         imuState = ImuDataQuality.DISCONNECTED
-        temporal.clear()
+        temporal.clear(); signals.clear()
     }
 
     /** GATT has already decoded the V1 packet and applied its sequence/gap policy. The source
@@ -92,12 +94,21 @@ class FusionSources(
             markImuInvalid(token, arrivalElapsedMs)
             return false
         }
+        if (!ImuWireRange.accepts(sample)) {
+            markImuInvalid(token, arrivalElapsedMs)
+            return false
+        }
         imuNode = sample.node
         imuEventTime = arrivalElapsedMs
         imuState = if (sample.calibrated) ImuDataQuality.VALID else ImuDataQuality.UNCALIBRATED
         // Uncalibrated packets cannot enter the usable observation path.
         imu = observation.takeIf { sample.calibrated }
-        if (sample.calibrated) temporal.record(observation) else temporal.clear()
+        if (sample.calibrated) {
+            temporal.record(observation)
+            signals.record(observation)
+        } else {
+            temporal.clear(); signals.clear()
+        }
         return true
     }
 
@@ -105,7 +116,7 @@ class FusionSources(
     @Synchronized fun markImuInvalid(token: ImuSourceToken, arrivalElapsedMs: Long) {
         if (imuToken !== token || arrivalElapsedMs < 0 || imuEventTime?.let { arrivalElapsedMs < it } == true) return
         imu = null; imuEventTime = arrivalElapsedMs; imuState = ImuDataQuality.INVALID
-        temporal.clear()
+        temporal.clear(); signals.clear()
     }
 
     /** Evaluate capture-time association only with verified per-stream evidence.
@@ -113,6 +124,13 @@ class FusionSources(
      */
     @Synchronized fun temporalSnapshot(nowElapsedMs: Long, evidence: TemporalSyncEvidence? = null): TemporalFusionSnapshot =
         temporal.evaluate(snapshot(nowElapsedMs), nowElapsedMs, freshness, evidence)
+
+    /** Atomic lookup of features for the exact raw sample matched by P04. No substitution
+     * with the newest reading and no use of stale/disconnected data. */
+    @Synchronized fun preprocessedSnapshot(nowElapsedMs: Long, evidence: TemporalSyncEvidence? = null): PreprocessedFusionSnapshot {
+        val timed = temporalSnapshot(nowElapsedMs, evidence)
+        return PreprocessedFusionSnapshot(timed, signals.find(timed.sources.imu), signals.find(timed.match?.observation))
+    }
 
     /** Both ages are evaluated on Android elapsed time supplied by the caller, never by
      * comparing the raw camera timestamp with the ESP32's uint32 clock.
