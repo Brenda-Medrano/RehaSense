@@ -7,6 +7,7 @@ import com.rehasense.app.data.pose.MediaPipePoseDetector
 import com.rehasense.app.data.biomechanics.CameraBiomechanicsProcessor
 import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.PoseFrame
+import com.rehasense.app.domain.biomechanics.session.BiomechanicalSessionSummary
 import com.rehasense.app.domain.repository.PoseDetectionRepository
 import android.util.Size
 import androidx.camera.core.CameraSelector
@@ -176,8 +177,14 @@ class CameraXController(
         }, main)
     }
 
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+    /** Explicit user action only. The final aggregate is delivered on main after worker cleanup. */
+    fun finishAnalysis(onFinished: (BiomechanicalSessionSummary?) -> Unit): Boolean =
+        closeInternal(onFinished)
+
+    override fun close() { closeInternal(null) }
+
+    private fun closeInternal(onFinished: ((BiomechanicalSessionSummary?) -> Unit)?): Boolean {
+        if (!closed.compareAndSet(false, true)) return false
         session.close()
         delivery.close()
         observer?.let { cameraState?.removeObserver(it) }
@@ -188,14 +195,23 @@ class CameraXController(
         } finally {
             // Queue cleanup after any in-flight inference; no concurrent native close.
             executor.execute {
+                var summary: BiomechanicalSessionSummary? = null
                 try {
-                    biomechanics?.close()
+                    if (onFinished != null) summary = biomechanics?.finishSummary()
+                    else biomechanics?.close()
                 } finally {
                     biomechanics = null
-                    try { detector?.close() } finally { detector = null }
+                    try { detector?.close() } finally {
+                        detector = null
+                        if (onFinished != null) {
+                            val finalized = summary
+                            main.execute { onFinished(finalized) }
+                        }
+                    }
                 }
             }
             executor.shutdown()
         }
+        return true
     }
 }
