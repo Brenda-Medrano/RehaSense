@@ -94,6 +94,10 @@ class FusionSources(
      */
     @Synchronized fun acceptImu(token: ImuSourceToken, sample: WearableSample, arrivalElapsedMs: Long): Boolean {
         if (imuToken !== token || arrivalElapsedMs < 0 || imuEventTime?.let { arrivalElapsedMs < it } == true) return false
+        // A replay of the latest usable packet must not extend freshness or reset history.
+        val previous = imu?.sample
+        if (previous != null && previous.node == sample.node &&
+            previous.sequence == sample.sequence && previous.timestampMs == sample.timestampMs) return false
         val observation = try {
             ImuFusionObservation(sample, ImuStreamIdentity(token.deviceId, token.connectionId, imuNode ?: sample.node), arrivalElapsedMs)
         } catch (_: IllegalArgumentException) {

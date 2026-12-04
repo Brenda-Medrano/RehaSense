@@ -51,7 +51,8 @@ data class ImuFusionObservation(
         require(sample.sequence in 0..0xffff) { "V1 sequence must fit uint16" }
         require(sample.timestampMs in 0L..0xffff_ffffL) { "V1 timestamp must fit uint32" }
         require(arrivalElapsedMs >= 0) { "Arrival time must be non-negative" }
-        require(listOf(sample.ax, sample.ay, sample.az, sample.gx, sample.gy, sample.gz).all { it.isFinite() }) {
+        require(sample.ax.isFinite() && sample.ay.isFinite() && sample.az.isFinite() &&
+            sample.gx.isFinite() && sample.gy.isFinite() && sample.gz.isFinite()) {
             "Sample axes must be finite"
         }
     }

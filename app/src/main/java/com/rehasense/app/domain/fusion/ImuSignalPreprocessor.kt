@@ -11,8 +11,11 @@ import kotlin.math.sqrt
  */
 internal object ImuWireRange {
     fun accepts(sample: WearableSample): Boolean =
-        listOf(sample.ax, sample.ay, sample.az).all { it > -32.768 && it < 32.767 } &&
-            listOf(sample.gx, sample.gy, sample.gz).all { it > -327.68 && it < 327.67 }
+        acceleration(sample.ax) && acceleration(sample.ay) && acceleration(sample.az) &&
+            angularSpeed(sample.gx) && angularSpeed(sample.gy) && angularSpeed(sample.gz)
+
+    private fun acceleration(value: Double): Boolean = value > -32.768 && value < 32.767
+    private fun angularSpeed(value: Double): Boolean = value > -327.68 && value < 327.67
 }
 
 /** Engineering defaults, not clinical thresholds. Zero time constant disables smoothing. */
@@ -94,5 +97,14 @@ internal class ImuSignalPreprocessor(private val policy: ImuPreprocessingPolicy)
     }
 
     fun find(observation: ImuFusionObservation?): ProcessedImuObservation? =
-        if (observation == null) null else history.lastOrNull { it.raw == observation }
+        if (observation == null) null else {
+            // Most reads ask for the newest sample; search backwards without copying history.
+            val iterator = history.descendingIterator()
+            var found: ProcessedImuObservation? = null
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.raw == observation) { found = entry; break }
+            }
+            found
+        }
 }
