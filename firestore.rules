@@ -257,54 +257,86 @@ service cloud.firestore {
         && (intervals == 0 ? covered == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null :
           covered > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001) && analysisCount(b.activeDurationDifferenceMs,covered));
     }
-    function validAnalysis(s, analysisId) {
+    // Storage layout 2: header and three immutable parts must be created atomically.
+    // The logical summary schema remains v1.
+    function validAnalysisHeader(s, analysisId) {
       let total = s.acceptedFrames;
       let observedMs = s.observedDurationMs;
-      let segment = 'SEGMENT_ANGLE';
-      let knee = 'KNEE_FLEXION_FROM_EXTENSION';
-      let joints = s.joints;
-      let bilateral = s.bilateral;
-      let jointKeys = ['convention','minimumDegrees','maximumDegrees','romDegrees','validSamples',
-        'invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
-        'meanSpeedDegreesPerSecond','peakSpeedDegreesPerSecond'].toSet();
-      let pairKeys = ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
-        'rightRomDegrees','romDifferenceDegrees','pairedIntervals','pairedDurationMs',
-        'meanSpeedDifferenceDegreesPerSecond','activeDurationDifferenceMs'].toSet();
       return analysisKeys(s,['schemaVersion','analysisId','exerciseId','method','observedDurationMs','acceptedFrames',
-          'validFrames','partialFrames','unavailableFrames','completedRepetitions','joints','bilateral'])
+          'validFrames','partialFrames','unavailableFrames','completedRepetitions'])
         && analysisId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
         && s.analysisId == analysisId && s.schemaVersion is int && s.schemaVersion == 1
         && s.exerciseId == 'squat_demo' && s.method == 'IMAGE_2D'
         && analysisCount(total,200000) && total > 0 && analysisCount(observedMs,10800000)
         && analysisCount(s.validFrames,total) && analysisCount(s.partialFrames,total) && analysisCount(s.unavailableFrames,total)
         && s.validFrames + s.partialFrames > 0 && s.validFrames + s.partialFrames + s.unavailableFrames == total
-        && analysisCount(s.completedRepetitions,total)
-        && analysisKeys(joints,['LEFT_HIP','RIGHT_HIP','LEFT_KNEE','RIGHT_KNEE','LEFT_ANKLE','RIGHT_ANKLE'])
-        && analysisKeys(bilateral,['HIP','KNEE','ANKLE'])
-        && analysisJoint(joints.LEFT_HIP,segment,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_HIP,segment,total,observedMs,jointKeys)
-        && analysisJoint(joints.LEFT_KNEE,knee,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_KNEE,knee,total,observedMs,jointKeys)
-        && analysisJoint(joints.LEFT_ANKLE,segment,total,observedMs,jointKeys) && analysisJoint(joints.RIGHT_ANKLE,segment,total,observedMs,jointKeys)
-        && analysisPair(bilateral.HIP,segment,total,observedMs,pairKeys) && analysisPair(bilateral.KNEE,knee,total,observedMs,pairKeys)
-        && analysisPair(bilateral.ANKLE,segment,total,observedMs,pairKeys);
+        && analysisCount(s.completedRepetitions,total);
+    }
+    function analysisPath(patientUid, programId, analysisId) {
+      return /databases/$(database)/documents/rehabilitation_programs/$(patientUid)/items/$(programId)/biomechanical_analyses/$(analysisId);
+    }
+    function analysisPartPath(patientUid, programId, analysisId, partId) {
+      return /databases/$(database)/documents/rehabilitation_programs/$(patientUid)/items/$(programId)/biomechanical_analyses/$(analysisId)/parts/$(partId);
     }
     function canWriteAnalysis(patientUid, programId) {
       let program = get(programPath(patientUid, programId)).data;
-      return owner(patientUid) && activePatient(patientUid)
+      let patient = get(userPath(patientUid)).data;
+      let therapist = get(userPath(program.therapistUid)).data;
+      let link = get(carePath(patientUid,program.therapistUid)).data;
+      let exercise = get(/databases/$(database)/documents/exercises/squat_demo).data;
+      return owner(patientUid) && patient.role == 'PATIENT' && patient.status == 'ACTIVE'
         && program.status == 'ACTIVE' && program.patientUid == patientUid
         && program.exerciseIds is list && 'squat_demo' in program.exerciseIds
-        && publishedExercise('squat_demo') && verifiedTherapist(program.therapistUid)
-        && activeLink(patientUid,program.therapistUid);
+        && exercise.status == 'PUBLISHED' && therapist.role == 'PHYSIOTHERAPIST'
+        && therapist.status == 'VERIFIED' && link.status == 'ACTIVE';
+    }
+    function validAnalysisPart(part, partId, header) {
+      let left = 'LEFT_' + partId;
+      let right = 'RIGHT_' + partId;
+      let convention = partId == 'KNEE' ? 'KNEE_FLEXION_FROM_EXTENSION' : 'SEGMENT_ANGLE';
+      let jointKeys = ['convention','minimumDegrees','maximumDegrees','romDegrees','validSamples',
+        'invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
+        'meanSpeedDegreesPerSecond','peakSpeedDegreesPerSecond'].toSet();
+      let pairKeys = ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
+        'rightRomDegrees','romDifferenceDegrees','pairedIntervals','pairedDurationMs',
+        'meanSpeedDifferenceDegreesPerSecond','activeDurationDifferenceMs'].toSet();
+      let total = header.acceptedFrames;
+      let observedMs = header.observedDurationMs;
+      return analysisKeys(part,['joints','bilateral'])
+        && analysisKeys(part.joints,[left,right]) && analysisKeys(part.bilateral,[partId])
+        && analysisJoint(part.joints[left],convention,total,observedMs,jointKeys)
+        && analysisJoint(part.joints[right],convention,total,observedMs,jointKeys)
+        && analysisPair(part.bilateral[partId],convention,total,observedMs,pairKeys);
+    }
+    function newAnalysisPart(patientUid, programId, analysisId, partId) {
+      let headerRef = analysisPath(patientUid,programId,analysisId);
+      let nextHeader = getAfter(headerRef).data;
+      return !exists(headerRef) && nextHeader.savedAt == request.time && nextHeader.layoutVersion == 2
+        && nextHeader.patientUid == patientUid && nextHeader.programId == programId
+        && validAnalysisPart(request.resource.data,partId,nextHeader.summary);
     }
     match /rehabilitation_programs/{patientUid}/items/{programId}/biomechanical_analyses/{analysisId} {
       allow get: if canReadSession(patientUid,programId);
       allow list: if canReadSession(patientUid,programId) && request.query.limit <= 30;
-      allow create: if canWriteAnalysis(patientUid,programId)
+      allow create: if owner(patientUid) && canWriteAnalysis(patientUid,programId)
         && programId.matches('^[A-Za-z0-9_-]{1,80}$')
-        && analysisKeys(request.resource.data,['patientUid','programId','savedAt','summary'])
+        && analysisKeys(request.resource.data,['patientUid','programId','savedAt','layoutVersion','summary'])
         && request.resource.data.patientUid == patientUid && request.resource.data.programId == programId
+        && request.resource.data.layoutVersion is int && request.resource.data.layoutVersion == 2
         && request.resource.data.savedAt == request.time
-        && validAnalysis(request.resource.data.summary,analysisId);
+        && validAnalysisHeader(request.resource.data.summary,analysisId)
+        && existsAfter(analysisPartPath(patientUid,programId,analysisId,'HIP'))
+        && existsAfter(analysisPartPath(patientUid,programId,analysisId,'KNEE'))
+        && existsAfter(analysisPartPath(patientUid,programId,analysisId,'ANKLE'));
       allow update, delete: if false;
+      match /parts/{partId} {
+        allow get: if partId in ['HIP','KNEE','ANKLE'] && canReadSession(patientUid,programId)
+          && exists(analysisPath(patientUid,programId,analysisId));
+        allow list: if false;
+        allow create: if owner(patientUid) && partId in ['HIP','KNEE','ANKLE']
+          && newAnalysisPart(patientUid,programId,analysisId,partId);
+        allow update, delete: if false;
+      }
     }
 
     // All other clinical and administrative collections remain denied.

@@ -2,7 +2,7 @@ import { before, after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collection, collectionGroup, query, where, limit, getDocs } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp, collection, collectionGroup, query, where, limit, getDocs, writeBatch } from 'firebase/firestore';
 
 const projectId = 'demo-rehasense-p04';
 let env;
@@ -464,58 +464,74 @@ async function setupAnalysis() {
   });
 }
 const analysisQuery = (db,max=30) => query(collection(db,'rehabilitation_programs','patient-123','items','plan-demo','biomechanical_analyses'),limit(max));
+const partIds = ['HIP','KNEE','ANKLE'];
+const partRef = (ref,id) => doc(ref,'parts',id);
+function writeAggregate(ref,data,options={}) {
+  const {joints,bilateral,...header} = data.summary;
+  const batch=writeBatch(ref.firestore);
+  if (!options.omitHeader) batch.set(ref,{...data,layoutVersion:2,summary:header});
+  for (const id of partIds) {
+    if (options.omitPart===id) continue;
+    const j=Object.fromEntries(Object.entries(joints).filter(([k])=>k===`LEFT_${id}` || k===`RIGHT_${id}` ||
+      (id==='HIP' && !partIds.some(p=>k===`LEFT_${p}` || k===`RIGHT_${p}`))));
+    const b=Object.fromEntries(Object.entries(bilateral).filter(([k])=>k===id || (id==='HIP' && !partIds.includes(k))));
+    batch.set(partRef(ref,id),{joints:j,bilateral:b});
+  }
+  if(options.extraPart) batch.set(partRef(ref,'EXTRA'),{joints:{},bilateral:{}});
+  return batch.commit();
+}
 test('S4 P12-B patient saves aggregate; assigned verified therapist reads; session counter unaffected', async () => {
   await setupAnalysis();
-  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
   await assertSucceeds(getDoc(analysis(patient())));
   await assertSucceeds(getDocs(analysisQuery(professional())));
   assert.equal((await assertSucceeds(getDocs(sessionHistory(patient(),'patient-123','plan-demo')))).size,0);
 });
 test('S4 P12-B rejects outsiders, anonymous and professional writes', async () => {
   await setupAnalysis();
-  for(const db of [attacker(),professional(),env.unauthenticatedContext().firestore()]) await assertFails(setDoc(analysis(db),aggregate()));
-  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  for(const db of [attacker(),professional(),env.unauthenticatedContext().firestore()]) await assertFails(writeAggregate(analysis(db),aggregate()));
+  await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
   await assertFails(getDoc(analysis(attacker())));
   await assertFails(getDocs(analysisQuery(attacker())));
 });
 test('S4 P12-B rejects unassigned exercise and wrong document ID', async () => {
   await setupAnalysis();
-  await assertFails(setDoc(analysis(patient(),'plan-1'),{...aggregate(),programId:'plan-1'}));
-  await assertFails(setDoc(analysis(patient(),'plan-demo','other'),aggregate()));
-  const d=aggregate(); d.summary.exerciseId='other'; await assertFails(setDoc(analysis(patient()),d));
+  await assertFails(writeAggregate(analysis(patient(),'plan-1'),{...aggregate(),programId:'plan-1'}));
+  await assertFails(writeAggregate(analysis(patient(),'plan-demo','other'),aggregate()));
+  const d=aggregate(); d.summary.exerciseId='other'; await assertFails(writeAggregate(analysis(patient()),d));
 });
 test('S4 P12-B rejects raw fields at every nesting level', async () => {
   await setupAnalysis();
-  const a=aggregate(); a.coordinates=[1,2]; await assertFails(setDoc(analysis(patient()),a));
-  const b=aggregate(); b.summary.rawFrames=[]; await assertFails(setDoc(analysis(patient()),b));
-  const c=aggregate(); c.summary.joints.LEFT_KNEE.x=0; await assertFails(setDoc(analysis(patient()),c));
-  const d=aggregate(); d.summary.bilateral.HIP.image='raw'; await assertFails(setDoc(analysis(patient()),d));
+  const a=aggregate(); a.coordinates=[1,2]; await assertFails(writeAggregate(analysis(patient()),a));
+  const b=aggregate(); b.summary.rawFrames=[]; await assertFails(writeAggregate(analysis(patient()),b));
+  const c=aggregate(); c.summary.joints.LEFT_KNEE.x=0; await assertFails(writeAggregate(analysis(patient()),c));
+  const d=aggregate(); d.summary.bilateral.HIP.image='raw'; await assertFails(writeAggregate(analysis(patient()),d));
 });
 test('S4 P12-B rejects invalid values, fabricated availability and coverage', async () => {
   await setupAnalysis();
-  const a=aggregate(); a.summary.joints.LEFT_KNEE.minimumDegrees=NaN; await assertFails(setDoc(analysis(patient()),a));
-  const b=aggregate(); b.summary.acceptedFrames=2; await assertFails(setDoc(analysis(patient()),b));
-  const c=aggregate(); c.summary.joints.LEFT_KNEE.romDegrees=0; await assertFails(setDoc(analysis(patient()),c));
-  const d=aggregate(); d.savedAt=new Date(0); await assertFails(setDoc(analysis(patient()),d));
+  const a=aggregate(); a.summary.joints.LEFT_KNEE.minimumDegrees=NaN; await assertFails(writeAggregate(analysis(patient()),a));
+  const b=aggregate(); b.summary.acceptedFrames=2; await assertFails(writeAggregate(analysis(patient()),b));
+  const c=aggregate(); c.summary.joints.LEFT_KNEE.romDegrees=0; await assertFails(writeAggregate(analysis(patient()),c));
+  const d=aggregate(); d.savedAt=new Date(0); await assertFails(writeAggregate(analysis(patient()),d));
 });
 test('S4 P12-B immutable reports and bounded history', async () => {
-  await setupAnalysis(); await assertSucceeds(setDoc(analysis(patient()),aggregate()));
-  await assertFails(setDoc(analysis(patient()),aggregate()));
+  await setupAnalysis(); await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
+  await assertFails(writeAggregate(analysis(patient()),aggregate()));
   await assertFails(updateDoc(analysis(patient()),{'summary.completedRepetitions':2}));
   await assertFails(deleteDoc(analysis(patient())));
   await assertFails(getDocs(analysisQuery(patient(),31)));
 });
 test('S4 P12-B revoked consent blocks new reports and clinician reads; patient retains history', async () => {
-  await setupAnalysis(); await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  await setupAnalysis(); await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
   await assertSucceeds(deleteDoc(link(patient())));
   await assertFails(getDoc(analysis(professional())));
   await assertFails(getDocs(analysisQuery(professional())));
   await assertSucceeds(getDoc(analysis(patient())));
   const other='abcdefab-1234-1234-1234-123456789abc'; const d=aggregate(); d.summary.analysisId=other;
-  await assertFails(setDoc(analysis(patient(),'plan-demo',other),d));
+  await assertFails(writeAggregate(analysis(patient(),'plan-demo',other),d));
 });
 test('S4 P12-B other linked therapist and unverified assigned therapist cannot read', async () => {
-  await setupAnalysis(); await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  await setupAnalysis(); await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
   await env.withSecurityRulesDisabled(async ctx => {
     const db=ctx.firestore();
     await setDoc(doc(db,'users','physio-2'), {role:'PHYSIOTHERAPIST',status:'VERIFIED'});
@@ -533,7 +549,7 @@ test('S4 P12-B accepts nonempty ROM and speed intervals in all joints and pairs'
     validSamples:2,validIntervals:1,coveredDurationMs:100,meanSpeedDegreesPerSecond:100,peakSpeedDegreesPerSecond:100});
   for(const b of Object.values(s.bilateral)) Object.assign(b,{pairedAngleSamples:2,leftRomDegrees:10,rightRomDegrees:10,
     romDifferenceDegrees:0,pairedIntervals:1,pairedDurationMs:100,meanSpeedDifferenceDegreesPerSecond:0,activeDurationDifferenceMs:0});
-  await assertSucceeds(setDoc(analysis(patient()),data));
+  await assertSucceeds(writeAggregate(analysis(patient()),data));
 });
 
 
@@ -542,19 +558,48 @@ test('S4 P12-B all six joints reject invalid numeric types and missing keys', as
   await setupAnalysis();
   for (const key of Object.keys(aggregate().summary.joints)) {
     const bad = aggregate(); bad.summary.joints[key].validSamples = '1';
-    await assertFails(setDoc(analysis(patient()),bad));
+    await assertFails(writeAggregate(analysis(patient()),bad));
     const missing = aggregate(); delete missing.summary.joints[key].romDegrees;
-    await assertFails(setDoc(analysis(patient()),missing));
+    await assertFails(writeAggregate(analysis(patient()),missing));
   }
-  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
 });
 test('S4 P12-B all three bilateral maps reject extra keys and invalid counts', async () => {
   await setupAnalysis();
   for (const key of Object.keys(aggregate().summary.bilateral)) {
     const bad = aggregate(); bad.summary.bilateral[key].unpairedAngleSamples = -1;
-    await assertFails(setDoc(analysis(patient()),bad));
+    await assertFails(writeAggregate(analysis(patient()),bad));
     const extra = aggregate(); extra.summary.bilateral[key].raw = [];
-    await assertFails(setDoc(analysis(patient()),extra));
+    await assertFails(writeAggregate(analysis(patient()),extra));
   }
-  await assertSucceeds(setDoc(analysis(patient()),aggregate()));
+  await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
+});
+
+// Atomic layout: no incomplete, orphan, late or extra part may be written.
+test('S4 P12-B atomic layout rejects incomplete and orphan reports', async () => {
+  await setupAnalysis(); const ref=analysis(patient());
+  for(const id of partIds) await assertFails(writeAggregate(ref,aggregate(),{omitPart:id}));
+  await assertFails(writeAggregate(ref,aggregate(),{omitHeader:true}));
+  await assertFails(writeAggregate(ref,aggregate(),{extraPart:true}));
+  assert.equal((await getDoc(ref)).exists(),false);
+  await assertSucceeds(writeAggregate(ref,aggregate()));
+  for(const id of partIds) {
+    const part=partRef(ref,id);
+    await assertSucceeds(getDoc(part));
+    await assertFails(setDoc(part,{joints:{},bilateral:{}}));
+    await assertFails(deleteDoc(part));
+  }
+});
+test('S4 P12-B parts enforce assigned therapist, revocation and bounded header history', async () => {
+  await setupAnalysis(); await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
+  for(const id of partIds) {
+    await assertSucceeds(getDoc(partRef(analysis(professional()),id)));
+    await assertFails(getDoc(partRef(analysis(attacker()),id)));
+  }
+  await assertFails(getDocs(collection(analysis(patient()),'parts')));
+  await assertSucceeds(deleteDoc(link(patient())));
+  for(const id of partIds) {
+    await assertFails(getDoc(partRef(analysis(professional()),id)));
+    await assertSucceeds(getDoc(partRef(analysis(patient()),id)));
+  }
 });
