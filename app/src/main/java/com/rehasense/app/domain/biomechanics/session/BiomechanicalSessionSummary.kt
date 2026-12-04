@@ -19,12 +19,20 @@ class BiomechanicalSessionSummary internal constructor(
     val completedRepetitions: Int,
     ranges: Map<JointType, JointRangeOfMotion>,
     velocities: Map<JointType, JointVelocitySummary>,
-    bilateral: Map<BilateralJoint, BilateralSummary>
+    bilateral: Map<BilateralJoint, BilateralSummary>,
+    val fusion: StoredFusionSummary? = null
 ) {
     val ranges = ranges.toMap()
     val velocities = velocities.toMap()
     val bilateral = bilateral.toMap()
-    val schemaVersion = 1
+    val schemaVersion get() = if (fusion == null) 1 else 2
+
+    /** Same analysis identity and visual metrics. A mismatched aggregate is never attached. */
+    fun withFusion(summary: com.rehasense.app.domain.fusion.FusionSessionSummary): BiomechanicalSessionSummary? {
+        val metadata = StoredFusionSummary.from(summary, acceptedFrames, completedRepetitions) ?: return null
+        return BiomechanicalSessionSummary(analysisId, exerciseId, method, observedDurationMs, acceptedFrames,
+            validFrames, partialFrames, unavailableFrames, completedRepetitions, ranges, velocities, bilateral, metadata)
+    }
 }
 
 /** Owned by one inference worker, observes accepted results before UI conflation.
@@ -61,8 +69,8 @@ internal class SessionSummaryAccumulator {
     }
 }
 
-/** Versioned, explicit field whitelist for future storage. No Firestore write is performed here.
- * Unavailable metrics stay null. Server-side schema and authorization must be implemented in P12-B. */
+/** Versioned, explicit field whitelist. No Firestore write is performed here.
+ * Unavailable metrics stay null. The repository and rules enforce the storage contract. */
 fun BiomechanicalSessionSummary.toStorageFields(): Map<String, Any?> = mapOf(
     "schemaVersion" to schemaVersion,
     "analysisId" to analysisId,
@@ -104,4 +112,4 @@ fun BiomechanicalSessionSummary.toStorageFields(): Map<String, Any?> = mapOf(
             "activeDurationDifferenceMs" to value.activeDurationDifferenceMs
         )
     }
-)
+) + (fusion?.let { mapOf("fusion" to it.toFields()) } ?: emptyMap())

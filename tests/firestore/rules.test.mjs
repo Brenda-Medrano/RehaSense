@@ -603,3 +603,39 @@ test('S4 P12-B parts enforce assigned therapist, revocation and bounded header h
     await assertSucceeds(getDoc(partRef(analysis(patient()),id)));
   }
 });
+
+// Stage 6 P09: backward-compatible summary schema v2.
+function fusionAggregate(combined = false) {
+  const data = aggregate(); data.summary.schemaVersion = 2;
+  data.summary.fusion = {requestedMode: combined ? 'CAMERA_AND_IMU' : 'CAMERA_ONLY',
+    analysisMode: combined ? 'CAMERA_AND_IMU' : 'CAMERA_ONLY', visionOnlyFrames: combined ? 0 : 1,
+    complementedFrames: combined ? 1 : 0, imuOnlyFrames: 0, unavailableFrames: 0,
+    usableImuFrames: combined ? 1 : 0, endedImuSubscriptions: 0,
+    peakAssociatedAccelerationIncludingGravity: combined ? 10 : null,
+    peakAssociatedSegmentSpeedDegreesPerSecond: combined ? 20 : null};
+  return data;
+}
+test('S6 P09 camera-only v2 is accepted and authorized therapist can read it', async () => {
+  await setupAnalysis(); await assertSucceeds(writeAggregate(analysis(patient()),fusionAggregate()));
+  await assertSucceeds(getDoc(analysis(professional())));
+  await assertFails(getDoc(analysis(attacker())));
+});
+test('S6 P09 combined v2 preserves atomic layout', async () => {
+  await setupAnalysis(); await assertFails(writeAggregate(analysis(patient()),fusionAggregate(true),{omitPart:'HIP'}));
+  await assertSucceeds(writeAggregate(analysis(patient()),fusionAggregate(true)));
+  await assertFails(updateDoc(analysis(patient()),{'summary.fusion.usableImuFrames':0}));
+});
+test('S6 P09 rejects inconsistent counts, modes, raw fields and impossible peaks', async () => {
+  await setupAnalysis();
+  for (const bad of [{usableImuFrames:0},{analysisMode:'CAMERA_ONLY'},{visionOnlyFrames:1},
+    {requestedMode:'CAMERA_ONLY'},{rawSamples:[]},{peakAssociatedSegmentSpeedDegreesPerSecond:569},
+    {peakAssociatedAccelerationIncludingGravity:null},{endedImuSubscriptions:-1}]) {
+    const d = fusionAggregate(true); Object.assign(d.summary.fusion,bad);
+    await assertFails(writeAggregate(analysis(patient()),d));
+  }
+  const d = fusionAggregate(); d.summary.fusion.peakAssociatedSegmentSpeedDegreesPerSecond=0;
+  await assertFails(writeAggregate(analysis(patient()),d));
+  const legacy = fusionAggregate(); legacy.summary.schemaVersion=1;
+  await assertFails(writeAggregate(analysis(patient()),legacy));
+  await assertSucceeds(writeAggregate(analysis(patient()),aggregate()));
+});
