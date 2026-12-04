@@ -97,7 +97,13 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
             }) { Text("Abrir ajustes") }
         } else {
-            if (running) AndroidView(factory = { preview }, modifier = Modifier.fillMaxWidth().height(280.dp).onSizeChanged { previewSize = it })
+            if (running) {
+                Box(Modifier.fillMaxWidth().height(280.dp).onSizeChanged { previewSize = it }) {
+                    AndroidView(factory = { preview }, modifier = Modifier.matchParentSize())
+                    PoseSkeletonOverlay(pose, projected, Modifier.matchParentSize())
+                }
+                Text("Esqueleto: verde = izquierda, azul = derecha, amarillo = conexiones centrales.")
+            }
             Text(status)
             Text(if (front) "Cámara frontal" else "Cámara trasera")
             frame?.let { Text("Fotograma recibido: ${it.width} × ${it.height}; rotación ${it.rotationDegrees}°; tiempo ${it.timestampMs} ms") }
