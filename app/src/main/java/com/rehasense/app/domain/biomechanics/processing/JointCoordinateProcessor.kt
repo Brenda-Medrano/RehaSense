@@ -25,13 +25,20 @@ class JointCoordinateProcessor<K>(mappings: List<JointLandmarkMapping<K>>, priva
         val filtered = filter.process(timestampMs, observations, imageWidth, imageHeight) ?: return null
         val breaks = mutableSetOf<JointType>()
         val measurements = mappings.map { mapping ->
-            val keys = listOf(mapping.first, mapping.vertex, mapping.last)
-            val points = keys.map { filtered.points.getValue(it) }
-            val status = points.firstOrNull { it.status != MeasurementStatus.VALID }?.status ?: MeasurementStatus.VALID
+            // Read the same anatomical order without creating two temporary lists per joint.
+            val first = filtered.points.getValue(mapping.first)
+            val vertex = filtered.points.getValue(mapping.vertex)
+            val last = filtered.points.getValue(mapping.last)
+            val status = when {
+                first.status != MeasurementStatus.VALID -> first.status
+                vertex.status != MeasurementStatus.VALID -> vertex.status
+                else -> last.status
+            }
             val result = calculator.measure(mapping.joint, timestampMs, method, mapping.convention, status,
-                points[0].point, points[1].point, points[2].point)
+                first.point, vertex.point, last.point)
             // Invalid geometry also interrupts the downstream angular series.
-            if (keys.any { it in filtered.discontinuities } || !result.isValid || mapping.joint !in previousValid) breaks.add(mapping.joint)
+            if (mapping.first in filtered.discontinuities || mapping.vertex in filtered.discontinuities ||
+                mapping.last in filtered.discontinuities || !result.isValid || mapping.joint !in previousValid) breaks.add(mapping.joint)
             if (result.isValid) previousValid.add(mapping.joint) else previousValid.remove(mapping.joint)
             result
         }
