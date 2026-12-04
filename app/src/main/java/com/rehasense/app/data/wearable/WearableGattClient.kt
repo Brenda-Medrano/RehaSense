@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.rehasense.app.domain.fusion.FusionSources
+import com.rehasense.app.domain.fusion.ImuSourceToken
 import com.rehasense.app.domain.wearable.WearableDiscoveryContract
 import com.rehasense.app.domain.wearable.WearablePacketV1
 import com.rehasense.app.domain.wearable.WearableSample
@@ -34,6 +36,13 @@ sealed interface WearableLinkState {
 /** One foreground GATT session. Public methods and state changes run on the main thread. */
 @SuppressLint("MissingPermission")
 class WearableGattClient(context: Context, private val onState: (WearableLinkState) -> Unit) {
+    private var fusionSources: FusionSources? = null
+    private var fusionToken: ImuSourceToken? = null
+
+    /** Optional source for a rehabilitation session; existing monitor constructor is unchanged. */
+    constructor(context: Context, fusionSources: FusionSources, onState: (WearableLinkState) -> Unit) : this(context, onState) {
+        this.fusionSources = fusionSources
+    }
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
     private var current: BluetoothGatt? = null
@@ -58,6 +67,8 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
         timer = task; handler.postDelayed(task, ms)
     }
     private fun release() {
+        fusionToken?.let { fusionSources?.endImu(it) }
+        fusionToken = null
         clearTimer()
         history.clear()
         val old = current
@@ -89,6 +100,8 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
     }
 
     fun connect(address: String) {
+        // A session explicitly using only the camera must not open a BLE connection.
+        if (fusionSources?.imuRequested == false) { disconnect(); return }
         cancelRetry(); retries.reset(); targetAddress = address
         open(address)
     }
@@ -131,16 +144,24 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
     private fun receive(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, bytes: ByteArray) {
         if (characteristic.uuid != WearablePacketV1.dataUuid ||
             characteristic.service?.uuid != WearableDiscoveryContract.serviceUuid) return
+        // Capture host ingress before queueing on main; this is not ESP32 capture time.
+        val arrival = SystemClock.elapsedRealtime()
         dispatch(gatt) {
             if (state !is WearableLinkState.WaitingForData && state !is WearableLinkState.Receiving) return@dispatch
             val sample = WearablePacketV1.decode(bytes)
-            if (sample == null) { invalid++; return@dispatch }
+            if (sample == null) {
+                invalid++
+                fusionToken?.let { fusionSources?.markImuInvalid(it, arrival) }
+                return@dispatch
+            }
             val now = SystemClock.elapsedRealtime()
             if (!quality.accept(sample, now)) return@dispatch
             received++
             retries.onAccepted(now)
             lastValid = now
             history.add(sample, now)
+            // Forward every accepted packet, not only the 100 ms UI snapshots.
+            fusionToken?.let { fusionSources?.acceptImu(it, sample, arrival) }
             if (state is WearableLinkState.WaitingForData) watchStream()
             if (state is WearableLinkState.WaitingForData || now - lastUi >= 100) {
                 lastUi = now
@@ -189,6 +210,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
             if (state !is WearableLinkState.Subscribing || descriptor.uuid != WearablePacketV1.cccdUuid ||
                 descriptor.characteristic.uuid != WearablePacketV1.dataUuid) return@dispatch
             if (status != BluetoothGatt.GATT_SUCCESS) { fail("Error al suscribirse: $status"); return@dispatch }
+            fusionToken = targetAddress?.let { fusionSources?.beginImu(it) }
             publish(WearableLinkState.WaitingForData)
             timeout(20_000, "No llegaron muestras válidas. Comprueba la calibración del ESP32.")
         }
