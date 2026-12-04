@@ -213,6 +213,94 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Stage 4 P12-B: only explicit aggregate v1 estimates, separate from completed sessions.
+    function analysisKeys(value, keys) {
+      return value is map && value.keys().hasOnly(keys) && value.keys().hasAll(keys);
+    }
+    function analysisCount(value, maximum) {
+      return value is int && value >= 0 && value <= maximum;
+    }
+    function analysisNumber(value, maximum) {
+      return (value is int || value is float) && value >= 0 && value <= maximum;
+    }
+    function analysisNear(a, b) {
+      return a - b >= -0.000001 && a - b <= 0.000001;
+    }
+    function analysisJoint(j, convention, total, duration) {
+      return analysisKeys(j, ['convention','minimumDegrees','maximumDegrees','romDegrees',
+        'validSamples','invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
+        'meanSpeedDegreesPerSecond','peakSpeedDegreesPerSecond'])
+        && j.convention == convention
+        && analysisCount(j.validSamples,total) && analysisCount(j.invalidSamples,total)
+        && j.validSamples + j.invalidSamples == total
+        && analysisCount(j.discontinuitySamples,total)
+        && analysisCount(j.validIntervals,j.validSamples) && analysisCount(j.coveredDurationMs,duration)
+        && ((j.validSamples == 0 && j.minimumDegrees == null && j.maximumDegrees == null) ||
+          (j.validSamples > 0 && analysisNumber(j.minimumDegrees,180) && analysisNumber(j.maximumDegrees,180)
+            && j.minimumDegrees <= j.maximumDegrees && (j.validSamples != 1 || j.minimumDegrees == j.maximumDegrees)))
+        && ((j.validSamples < 2 && j.romDegrees == null) || (j.validSamples >= 2
+          && analysisNumber(j.romDegrees,180) && analysisNear(j.romDegrees,j.maximumDegrees-j.minimumDegrees)))
+        && ((j.validIntervals == 0 && j.coveredDurationMs == 0 && j.meanSpeedDegreesPerSecond == null && j.peakSpeedDegreesPerSecond == null) ||
+          (j.validIntervals > 0 && j.coveredDurationMs > 0 && analysisNumber(j.meanSpeedDegreesPerSecond,720.000001)
+            && analysisNumber(j.peakSpeedDegreesPerSecond,720.000001) && j.meanSpeedDegreesPerSecond <= j.peakSpeedDegreesPerSecond + 0.000001));
+    }
+    function analysisPair(b, convention, total, duration) {
+      return analysisKeys(b, ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
+        'rightRomDegrees','romDifferenceDegrees','pairedIntervals','pairedDurationMs',
+        'meanSpeedDifferenceDegreesPerSecond','activeDurationDifferenceMs'])
+        && b.convention == convention
+        && analysisCount(b.pairedAngleSamples,total) && analysisCount(b.unpairedAngleSamples,total)
+        && b.pairedAngleSamples + b.unpairedAngleSamples == total
+        && analysisCount(b.pairedIntervals,b.pairedAngleSamples) && analysisCount(b.pairedDurationMs,duration)
+        && ((b.pairedAngleSamples < 2 && b.leftRomDegrees == null && b.rightRomDegrees == null && b.romDifferenceDegrees == null) ||
+          (b.pairedAngleSamples >= 2 && analysisNumber(b.leftRomDegrees,180) && analysisNumber(b.rightRomDegrees,180)
+            && analysisNumber(b.romDifferenceDegrees,180) &&
+            analysisNear(b.romDifferenceDegrees, b.leftRomDegrees >= b.rightRomDegrees ? b.leftRomDegrees-b.rightRomDegrees : b.rightRomDegrees-b.leftRomDegrees)))
+        && ((b.pairedIntervals == 0 && b.pairedDurationMs == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null) ||
+          (b.pairedIntervals > 0 && b.pairedDurationMs > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001)
+            && analysisCount(b.activeDurationDifferenceMs,b.pairedDurationMs)));
+    }
+    function validAnalysis(s, analysisId) {
+      let total = s.acceptedFrames;
+      let duration = s.observedDurationMs;
+      let segment = 'SEGMENT_ANGLE';
+      let knee = 'KNEE_FLEXION_FROM_EXTENSION';
+      return analysisKeys(s,['schemaVersion','analysisId','exerciseId','method','observedDurationMs','acceptedFrames',
+          'validFrames','partialFrames','unavailableFrames','completedRepetitions','joints','bilateral'])
+        && analysisId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        && s.analysisId == analysisId && s.schemaVersion is int && s.schemaVersion == 1
+        && s.exerciseId == 'squat_demo' && s.method == 'IMAGE_2D'
+        && analysisCount(total,200000) && total > 0 && analysisCount(duration,10800000)
+        && analysisCount(s.validFrames,total) && analysisCount(s.partialFrames,total) && analysisCount(s.unavailableFrames,total)
+        && s.validFrames + s.partialFrames > 0 && s.validFrames + s.partialFrames + s.unavailableFrames == total
+        && analysisCount(s.completedRepetitions,total)
+        && analysisKeys(s.joints,['LEFT_HIP','RIGHT_HIP','LEFT_KNEE','RIGHT_KNEE','LEFT_ANKLE','RIGHT_ANKLE'])
+        && analysisKeys(s.bilateral,['HIP','KNEE','ANKLE'])
+        && analysisJoint(s.joints.LEFT_HIP,segment,total,duration) && analysisJoint(s.joints.RIGHT_HIP,segment,total,duration)
+        && analysisJoint(s.joints.LEFT_KNEE,knee,total,duration) && analysisJoint(s.joints.RIGHT_KNEE,knee,total,duration)
+        && analysisJoint(s.joints.LEFT_ANKLE,segment,total,duration) && analysisJoint(s.joints.RIGHT_ANKLE,segment,total,duration)
+        && analysisPair(s.bilateral.HIP,segment,total,duration) && analysisPair(s.bilateral.KNEE,knee,total,duration)
+        && analysisPair(s.bilateral.ANKLE,segment,total,duration);
+    }
+    function canWriteAnalysis(patientUid, programId) {
+      let program = get(programPath(patientUid, programId)).data;
+      return owner(patientUid) && activePatient(patientUid) && activeProgram(patientUid,programId)
+        && program.exerciseIds is list && 'squat_demo' in program.exerciseIds
+        && publishedExercise('squat_demo') && verifiedTherapist(program.therapistUid)
+        && activeLink(patientUid,program.therapistUid);
+    }
+    match /rehabilitation_programs/{patientUid}/items/{programId}/biomechanical_analyses/{analysisId} {
+      allow get: if canReadSession(patientUid,programId);
+      allow list: if canReadSession(patientUid,programId) && request.query.limit <= 30;
+      allow create: if canWriteAnalysis(patientUid,programId)
+        && programId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && analysisKeys(request.resource.data,['patientUid','programId','savedAt','summary'])
+        && request.resource.data.patientUid == patientUid && request.resource.data.programId == programId
+        && request.resource.data.savedAt == request.time
+        && validAnalysis(request.resource.data.summary,analysisId);
+      allow update, delete: if false;
+    }
+
     // All other clinical and administrative collections remain denied.
     match /{document=**} { allow read, write: if false; }
   }
