@@ -92,6 +92,19 @@ class CameraBiomechanicsProcessorTest {
         check(delivered.single().completedRepetitions==1)
         dispatcher.close(); w.close()
     }
+    @Test fun defaultProductionConfigCompletesSlowSyntheticCycle() {
+        val w=CameraBiomechanicsProcessor()
+        var t=0L; var events=0; var last: LiveBiomechanicsSnapshot?=null
+        val angles = List(7) { 10 } + listOf(20,30,40,50,60,70,80,90) +
+            List(8) { 90 } + listOf(80,70,60,50,40,30,20,10) + List(10) { 10 }
+        for(a in angles) {
+            val u=w.process(pose(t,a))!!
+            if(u.result.repetition.newRepetition!=null) events++
+            last=u.snapshot; t+=100
+        }
+        check(events==1 && last!!.completedRepetitions==1)
+        w.close()
+    }
     @Test fun closedWorkerRejectsLateFramesAndNewWorkerStartsClean() {
         val w=worker(); w.process(pose(100)); w.close(); w.close()
         check(w.process(pose(200))==null)
