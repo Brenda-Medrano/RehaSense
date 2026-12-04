@@ -36,6 +36,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import com.rehasense.app.data.camera.InferencePerformance
 import com.rehasense.app.data.camera.PoseResultFreshness
+import com.rehasense.app.data.camera.VisionCaptureMode
 
 @Composable
 fun CameraAnalysisScreen(onBack: () -> Unit) {
@@ -55,6 +56,16 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     val qualityPolicy = remember { PoseQualityPolicy() }
     var performance by remember { mutableStateOf<InferencePerformance?>(null) }
     var expired by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(VisionCaptureMode.STANDARD) }
+    fun clearResults() {
+        pose = null; projected = null; frame = null; performance = null; expired = false
+    }
+    fun stopCamera() {
+        running = false
+        clearResults()
+        previewSize = IntSize.Zero
+        status = "Cámara detenida"
+    }
     LaunchedEffect(running, granted, front, previewSize, orientation, owner) {
         if (running && granted) {
             while (true) {
@@ -78,13 +89,10 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 granted = hasPermission()
-                if (!granted) { running = false; pose = null; frame = null; status = "Cámara detenida" }
+                if (!granted) stopCamera()
             }
             if (event == Lifecycle.Event.ON_STOP) {
-                running = false
-                pose = null
-                frame = null
-                status = "Cámara detenida"
+                stopCamera()
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -95,21 +103,27 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
         scaleType = PreviewView.ScaleType.FIT_CENTER
     } }
     if (running && granted && previewSize.width > 0 && previewSize.height > 0) {
-        DisposableEffect(owner, preview, front, previewSize, orientation) {
-            projected = null; pose = null; frame = null
-            performance = null; expired = false
+        DisposableEffect(owner, preview, front, previewSize, orientation, mode) {
+            clearResults()
             val controller = CameraXController(context, owner, preview,
                 onPerformance = { performance = it; expired = false },
-                onPreviewPose = { projected = it }, onFrame = { frame = it }, onStatus = { status = it }, onPose = { pose = it }, onError = {
-                    error = it; running = false; pose = null; frame = null; status = "Cámara detenida"
-                })
+                onPreviewPose = { projected = it }, onFrame = { frame = it },
+                onStatus = { status = it }, mode = mode)
+            val subscription = controller.observe(
+                onFrame = { pose = it },
+                onError = { error = it.message ?: "Error de procesamiento."; stopCamera() }
+            )
             controller.start(front)
-            onDispose { controller.close(); projected = null; performance = null; expired = false }
+            onDispose {
+                try { subscription.close() } finally {
+                    try { controller.close() } finally { clearResults() }
+                }
+            }
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("Volver") }
+        TextButton(onClick = { stopCamera(); onBack() }) { Text("Volver") }
         Text("Análisis corporal", style = MaterialTheme.typography.headlineSmall)
         Text("Detección corporal local. Mantén las articulaciones visibles.")
         if (!granted) {
@@ -178,9 +192,16 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Button(onClick = { error = null; frame = null; pose = null; running = true }, enabled = !running) { Text("Iniciar cámara") }
-            OutlinedButton(onClick = { running = false; frame = null; pose = null; status = "Cámara detenida" }, enabled = running) { Text("Detener cámara") }
-            OutlinedButton(onClick = { front = !front; frame = null; pose = null; error = null }) { Text("Cambiar cámara") }
+            Text(if (mode == VisionCaptureMode.STANDARD) "Modo estándar (hasta 10 FPS)" else "Modo de menor carga (hasta 5 FPS)")
+            OutlinedButton(onClick = {
+                mode = if (mode == VisionCaptureMode.STANDARD) VisionCaptureMode.LOW_LOAD else VisionCaptureMode.STANDARD
+            }, enabled = !running) { Text("Cambiar modo de procesamiento") }
+            Button(onClick = {
+                error = null; clearResults(); previewSize = IntSize.Zero
+                status = "Preparando cámara…"; running = true
+            }, enabled = !running) { Text("Iniciar cámara") }
+            OutlinedButton(onClick = { stopCamera() }, enabled = running) { Text("Detener cámara") }
+            OutlinedButton(onClick = { front = !front; clearResults(); error = null }) { Text("Cambiar cámara") }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Las imágenes no se guardan ni se envían a Firebase.")
