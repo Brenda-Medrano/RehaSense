@@ -21,12 +21,22 @@ import com.rehasense.app.data.wearable.DiscoveryState
 import com.rehasense.app.data.wearable.WearableScanner
 import com.rehasense.app.data.wearable.WearableGattClient
 import com.rehasense.app.data.wearable.WearableLinkState
-import java.util.Locale
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import kotlinx.coroutines.delay
 
 @Composable
 fun WearableDiscoveryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    var bluetooth by remember(context) { mutableStateOf(bluetoothStatus(context)) }
+    LaunchedEffect(context) {
+        while (true) {
+            bluetooth = bluetoothStatus(context)
+            delay(1000)
+        }
+    }
     var state by remember { mutableStateOf<DiscoveryState>(DiscoveryState.Idle) }
     val scanner = remember(context) { WearableScanner(context) { state = it } }
     var link by remember { mutableStateOf<WearableLinkState>(WearableLinkState.Idle) }
@@ -52,7 +62,8 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TextButton(onClick = { scanner.stop(); client.disconnect(); onBack() }) { Text("Volver") }
-        Text("Wearable", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.secondary)
+        Text("Monitor de movimiento", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.secondary)
+        Text(bluetooth, style = MaterialTheme.typography.bodyMedium)
         Text("Busca y conecta el ESP32 de RehaSense para recibir datos de movimiento.")
         Button(modifier = Modifier.fillMaxWidth(), enabled = state !is DiscoveryState.Scanning && (link is WearableLinkState.Idle || link is WearableLinkState.Error), onClick = {
             client.disconnect()
@@ -92,7 +103,7 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
                     Text("Dispositivo encontrado", style = MaterialTheme.typography.titleLarge)
                     Text(current.name)
                     Text("Dirección: ${current.address}")
-                    Text("Señal: ${current.rssi} dBm")
+                    Text("Señal al detectar: ${current.rssi} dBm")
                     when (val connection = link) {
                         WearableLinkState.Idle -> Text("Detectado · no conectado")
                         WearableLinkState.Connecting -> Text("Conectando…")
@@ -100,15 +111,7 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
                         WearableLinkState.Subscribing -> Text("Habilitando notificaciones…")
                         WearableLinkState.WaitingForData -> Text("Conectado · esperando datos")
                         is WearableLinkState.Error -> Text(connection.message, color = MaterialTheme.colorScheme.error)
-                        is WearableLinkState.Receiving -> {
-                            val p = connection.sample
-                            Text("Conectado · recibiendo datos")
-                            Text("Nodo: ${p.node} · Secuencia: ${p.sequence} · Tiempo ESP32: ${p.timestampMs} ms")
-                            Text(if (p.calibrated) "Giroscopio compensado" else "Giroscopio sin compensar")
-                            Text(String.format(Locale.US, "AX %.3f   AY %.3f   AZ %.3f m/s²", p.ax, p.ay, p.az))
-                            Text(String.format(Locale.US, "GX %.2f   GY %.2f   GZ %.2f °/s", p.gx, p.gy, p.gz))
-                            Text("Recibidas válidas: ${connection.received} · Inválidas: ${connection.invalid}")
-                        }
+                        is WearableLinkState.Receiving -> Text("Conectado · recibiendo datos", color = MaterialTheme.colorScheme.primary)
                     }
                     if (link is WearableLinkState.Idle || link is WearableLinkState.Error) {
                         Button(onClick = { client.connect(current.address) }) { Text("Conectar") }
@@ -118,5 +121,23 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
                 }
             }
         }
+        val receiving = link as? WearableLinkState.Receiving
+        if (receiving != null && state is DiscoveryState.Found) {
+            WearableMovementPanel(receiving)
+        } else {
+            Text("Sin mediciones activas. Conecta el wearable para iniciar el monitor.")
+        }
     }
+}
+
+@SuppressLint("MissingPermission")
+private fun bluetoothStatus(context: Context): String = try {
+    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+    when {
+        adapter == null -> "Bluetooth: no disponible"
+        adapter.isEnabled -> "Bluetooth: activado"
+        else -> "Bluetooth: desactivado"
+    }
+} catch (_: SecurityException) {
+    "Bluetooth: concede permisos para verificar el estado"
 }

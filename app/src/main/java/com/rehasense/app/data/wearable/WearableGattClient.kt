@@ -10,6 +10,8 @@ import android.os.SystemClock
 import com.rehasense.app.domain.wearable.WearableDiscoveryContract
 import com.rehasense.app.domain.wearable.WearablePacketV1
 import com.rehasense.app.domain.wearable.WearableSample
+import com.rehasense.app.domain.wearable.WearableHistory
+import com.rehasense.app.domain.wearable.WearableHistoryPoint
 
 sealed interface WearableLinkState {
     data object Idle : WearableLinkState
@@ -17,7 +19,10 @@ sealed interface WearableLinkState {
     data object Discovering : WearableLinkState
     data object Subscribing : WearableLinkState
     data object WaitingForData : WearableLinkState
-    data class Receiving(val sample: WearableSample, val received: Long, val invalid: Long) : WearableLinkState
+    data class Receiving(
+        val sample: WearableSample, val received: Long, val invalid: Long,
+        val history: List<WearableHistoryPoint>, val updatedAtEpochMs: Long
+    ) : WearableLinkState
     data class Error(val message: String) : WearableLinkState
 }
 
@@ -33,6 +38,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
     private var invalid = 0L
     private var lastUi = 0L
     private var lastValid = 0L
+    private val history = WearableHistory()
 
     private fun publish(value: WearableLinkState) { state = value; onState(value) }
     private fun clearTimer() { timer?.let { handler.removeCallbacks(it) }; timer = null }
@@ -44,6 +50,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
     }
     private fun release() {
         clearTimer()
+        history.clear()
         val old = current
         current = null
         try { old?.disconnect() } catch (_: RuntimeException) { }
@@ -98,10 +105,11 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
             received++
             val now = SystemClock.elapsedRealtime()
             lastValid = now
+            history.add(sample, now)
             if (state is WearableLinkState.WaitingForData) watchStream()
             if (state is WearableLinkState.WaitingForData || now - lastUi >= 100) {
                 lastUi = now
-                publish(WearableLinkState.Receiving(sample, received, invalid))
+                publish(WearableLinkState.Receiving(sample, received, invalid, history.snapshot(), System.currentTimeMillis()))
             }
         }
     }
