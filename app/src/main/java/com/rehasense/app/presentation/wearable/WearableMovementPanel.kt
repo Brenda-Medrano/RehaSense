@@ -38,6 +38,19 @@ internal fun WearableMovementPanel(connection: WearableLinkState.Receiving) {
             Text("Muestras en memoria: ${connection.history.size} / ${WearableHistory.MAX_POINTS}")
         }
     }
+    val q = connection.quality
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Calidad de recepción", style = MaterialTheme.typography.titleLarge)
+            Text("Frecuencia recibida: " + (q.hz?.let { String.format(Locale.ROOT, "%.1f Hz", it) } ?: "Midiendo…"))
+            Text("Saltos de secuencia: ${q.missing}")
+            Text("Duplicados descartados: ${q.duplicates}")
+            Text("Fuera de orden o nodo distinto: ${q.rejected}")
+            Text("Proporción de saltos: " + (q.missingPercent?.let { String.format(Locale.ROOT, "%.2f %%", it) } ?: "Midiendo…"))
+            Text("Estadísticas de la conexión actual. Los saltos pueden deberse a adquisición o transporte; no son pérdida BLE medida directamente.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
     MovementChart("Aceleración", "m/s²", listOf("AX", "AY", "AZ"), p,
         connection.history, 20.0, 3) { listOf(it.ax, it.ay, it.az) }
     MovementChart("Velocidad angular", "°/s", listOf("GX", "GY", "GZ"), p,

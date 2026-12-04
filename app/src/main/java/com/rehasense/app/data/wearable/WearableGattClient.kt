@@ -12,6 +12,9 @@ import com.rehasense.app.domain.wearable.WearablePacketV1
 import com.rehasense.app.domain.wearable.WearableSample
 import com.rehasense.app.domain.wearable.WearableHistory
 import com.rehasense.app.domain.wearable.WearableHistoryPoint
+import com.rehasense.app.domain.wearable.WearableStreamQuality
+import com.rehasense.app.domain.wearable.WearableQualitySnapshot
+import com.rehasense.app.domain.wearable.WearableRetryPolicy
 
 sealed interface WearableLinkState {
     data object Idle : WearableLinkState
@@ -21,8 +24,10 @@ sealed interface WearableLinkState {
     data object WaitingForData : WearableLinkState
     data class Receiving(
         val sample: WearableSample, val received: Long, val invalid: Long,
-        val history: List<WearableHistoryPoint>, val updatedAtEpochMs: Long
+        val history: List<WearableHistoryPoint>, val updatedAtEpochMs: Long,
+        val quality: WearableQualitySnapshot
     ) : WearableLinkState
+    data class Reconnecting(val attempt: Int, val delayMs: Long, val reason: String) : WearableLinkState
     data class Error(val message: String) : WearableLinkState
 }
 
@@ -39,13 +44,17 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
     private var lastUi = 0L
     private var lastValid = 0L
     private val history = WearableHistory()
+    private val quality = WearableStreamQuality()
+    private val retries = WearableRetryPolicy()
+    private var targetAddress: String? = null
+    private var retryTask: Runnable? = null
 
     private fun publish(value: WearableLinkState) { state = value; onState(value) }
     private fun clearTimer() { timer?.let { handler.removeCallbacks(it) }; timer = null }
     private fun timeout(ms: Long, message: String) {
         clearTimer()
         val session = current
-        val task = Runnable { if (current != null && current === session) fail(message) }
+        val task = Runnable { if (current != null && current === session) fail(message, retryable = true) }
         timer = task; handler.postDelayed(task, ms)
     }
     private fun release() {
@@ -56,11 +65,35 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
         try { old?.disconnect() } catch (_: RuntimeException) { }
         try { old?.close() } catch (_: RuntimeException) { }
     }
-    fun disconnect() { release(); publish(WearableLinkState.Idle) }
-    private fun fail(message: String) { release(); publish(WearableLinkState.Error(message)) }
+    private fun cancelRetry() { retryTask?.let { handler.removeCallbacks(it) }; retryTask = null }
+    fun disconnect() {
+        cancelRetry(); targetAddress = null; retries.reset(); release()
+        publish(WearableLinkState.Idle)
+    }
+    private fun fail(message: String, retryable: Boolean = false) {
+        release(); cancelRetry()
+        val address = targetAddress
+        val next = if (retryable && address != null) retries.next() else null
+        if (next == null || address == null) {
+            targetAddress = null
+            publish(WearableLinkState.Error(message))
+            return
+        }
+        val task = Runnable {
+            retryTask = null
+            if (targetAddress == address && state is WearableLinkState.Reconnecting) open(address)
+        }
+        retryTask = task
+        publish(WearableLinkState.Reconnecting(next.attempt, next.delayMs, message))
+        if (retryTask === task) handler.postDelayed(task, next.delayMs)
+    }
 
     fun connect(address: String) {
-        release()
+        cancelRetry(); retries.reset(); targetAddress = address
+        open(address)
+    }
+    private fun open(address: String) {
+        release(); quality.reset(); retries.newConnection()
         received = 0; invalid = 0; lastUi = 0; lastValid = 0
         publish(WearableLinkState.Connecting)
         try {
@@ -68,7 +101,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
             if (adapter == null || !adapter.isEnabled) { fail("Activa Bluetooth y vuelve a intentar"); return }
             val device = adapter.getRemoteDevice(address)
             current = device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE)
-            if (current == null) { fail("No se pudo abrir GATT"); return }
+            if (current == null) { fail("No se pudo abrir GATT", retryable = true); return }
             timeout(15_000, "Tiempo de conexión agotado")
         } catch (_: SecurityException) { fail("Permiso Bluetooth no disponible") }
         catch (e: RuntimeException) { fail(e.message ?: "No se pudo conectar") }
@@ -89,7 +122,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
             override fun run() {
                 if (current == null || current !== session) return
                 if (SystemClock.elapsedRealtime() - lastValid >= 5_000) {
-                    fail("Sin muestras válidas durante 5 segundos. Revisa el sensor y reconecta.")
+                    fail("Sin muestras válidas durante 5 segundos", retryable = true)
                 } else handler.postDelayed(this, 1_000)
             }
         }
@@ -102,21 +135,23 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
             if (state !is WearableLinkState.WaitingForData && state !is WearableLinkState.Receiving) return@dispatch
             val sample = WearablePacketV1.decode(bytes)
             if (sample == null) { invalid++; return@dispatch }
-            received++
             val now = SystemClock.elapsedRealtime()
+            if (!quality.accept(sample, now)) return@dispatch
+            received++
+            retries.onAccepted(now)
             lastValid = now
             history.add(sample, now)
             if (state is WearableLinkState.WaitingForData) watchStream()
             if (state is WearableLinkState.WaitingForData || now - lastUi >= 100) {
                 lastUi = now
-                publish(WearableLinkState.Receiving(sample, received, invalid, history.snapshot(), System.currentTimeMillis()))
+                publish(WearableLinkState.Receiving(sample, received, invalid, history.snapshot(), System.currentTimeMillis(), quality.snapshot()))
             }
         }
     }
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatch(gatt) {
-            if (status != BluetoothGatt.GATT_SUCCESS) { fail("Error de conexión GATT: $status"); return@dispatch }
+            if (status != BluetoothGatt.GATT_SUCCESS) { fail("Error de conexión GATT: $status", retryable = true); return@dispatch }
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (state !is WearableLinkState.Connecting) return@dispatch
@@ -124,7 +159,7 @@ class WearableGattClient(context: Context, private val onState: (WearableLinkSta
                     timeout(10_000, "No se descubrieron los servicios BLE")
                     if (!gatt.discoverServices()) fail("No se pudo iniciar el descubrimiento GATT")
                 }
-                BluetoothProfile.STATE_DISCONNECTED -> fail("Wearable desconectado. Puedes volver a conectar.")
+                BluetoothProfile.STATE_DISCONNECTED -> fail("Wearable desconectado", retryable = true)
             }
         }
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = dispatch(gatt) {

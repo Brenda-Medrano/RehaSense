@@ -110,13 +110,19 @@ fun WearableDiscoveryScreen(onBack: () -> Unit) {
                         WearableLinkState.Discovering -> Text("Descubriendo servicios…")
                         WearableLinkState.Subscribing -> Text("Habilitando notificaciones…")
                         WearableLinkState.WaitingForData -> Text("Conectado · esperando datos")
+                        is WearableLinkState.Reconnecting -> {
+                            Text("Reconexión ${connection.attempt}/3 en ${connection.delayMs / 1000} s")
+                            Text(connection.reason, style = MaterialTheme.typography.bodySmall)
+                        }
                         is WearableLinkState.Error -> Text(connection.message, color = MaterialTheme.colorScheme.error)
                         is WearableLinkState.Receiving -> Text("Conectado · recibiendo datos", color = MaterialTheme.colorScheme.primary)
                     }
                     if (link is WearableLinkState.Idle || link is WearableLinkState.Error) {
                         Button(onClick = { client.connect(current.address) }) { Text("Conectar") }
                     } else {
-                        OutlinedButton(onClick = client::disconnect) { Text("Desconectar") }
+                        OutlinedButton(onClick = client::disconnect) {
+                            Text(if (link is WearableLinkState.Reconnecting) "Cancelar reconexión" else "Desconectar")
+                        }
                     }
                 }
             }
