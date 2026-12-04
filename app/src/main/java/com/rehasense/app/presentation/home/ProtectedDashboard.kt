@@ -23,6 +23,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import com.rehasense.app.data.remote.firebase.FirebaseModule
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -164,6 +166,7 @@ private fun RoleNavHost(
     onSignOut: () -> Unit
 ) {
     val navController = rememberNavController()
+    val analysisModule = remember(uid) { FirebaseModule.fromDefaultApp() }
     val tabs = if (access == ProfileAccess.PHYSIOTHERAPIST) professionalTabs else basicTabs
     val destination by navController.currentBackStackEntryAsState()
     val currentRoute = destination?.destination?.route
@@ -209,7 +212,8 @@ private fun RoleNavHost(
             }
             composable("camera_analysis") {
                 if (access == ProfileAccess.PATIENT) {
-                    CameraAnalysisScreen(onBack = { navController.popBackStack() })
+                    CameraAnalysisScreen(onBack = { navController.popBackStack() }, uid = uid,
+                        programs = analysisModule.rehabProgramRepository, analysisRepository = analysisModule.biomechanicalAnalysisRepository)
                 } else {
                     StatusPage(message = "Area disponible solamente para pacientes confirmados.")
                 }
@@ -238,7 +242,8 @@ private fun RoleNavHost(
                     uid = uid,
                     therapist = access == ProfileAccess.PHYSIOTHERAPIST,
                     viewModel = sessionHistoryViewModel,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    analysisRepository = analysisModule.biomechanicalAnalysisRepository
                 )
             }
             composable(EVOLUTION) {

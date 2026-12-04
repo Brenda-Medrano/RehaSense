@@ -14,7 +14,7 @@ fun FinalBiomechanicsSummaryPanel(summary: BiomechanicalSessionSummary) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Resumen final del análisis", style = MaterialTheme.typography.titleLarge)
-            Text("Vista temporal. Aún no se ha guardado en Firebase.")
+            Text("Resumen local. El estado de guardado se muestra por separado.")
             Text("Repeticiones completas: ${summary.completedRepetitions}")
             Text("Intervalo observado: ${number(summary.observedDurationMs / 1000.0, "s")}")
             Text("Fotogramas: ${summary.acceptedFrames}; completos: ${summary.validFrames}; parciales: ${summary.partialFrames}; sin mediciones: ${summary.unavailableFrames}")

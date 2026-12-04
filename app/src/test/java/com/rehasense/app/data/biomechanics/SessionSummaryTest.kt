@@ -74,4 +74,20 @@ class SessionSummaryTest {
         val s=p.finishSummary()!!; check(s.partialFrames==1L && s.validFrames==0L)
         check(s.ranges.getValue(JointType.LEFT_HIP).validSamples==0L)
     }
+    @Test fun productionSummaryPassesVersionedStoragePolicy() {
+        val p=CameraBiomechanicsProcessor(); var t=0L
+        val angles=List(7){10}+listOf(20,30,40,50,60,70,80,90)+List(8){90}+
+            listOf(80,70,60,50,40,30,20,10)+List(10){10}
+        angles.forEach { p.process(pose(t,it)); t+=100 }
+        p.process(empty(t))
+        val s=p.finishSummary()!!
+        check(s.completedRepetitions==1)
+        check(com.rehasense.app.domain.biomechanics.session.AnalysisStoragePolicy.validPayload(s.toStorageFields(),s.analysisId))
+    }
+    @Test fun partialAndSingleSampleSummaryPassesVersionedStoragePolicy() {
+        val p=CameraBiomechanicsProcessor(); val f=pose(0)
+        p.process(PoseFrame(0,1000,1000,f.landmarks.filter { it.body!=BodyLandmark.LEFT_SHOULDER }))
+        val s=p.finishSummary()!!
+        check(com.rehasense.app.domain.biomechanics.session.AnalysisStoragePolicy.validPayload(s.toStorageFields(),s.analysisId))
+    }
 }
