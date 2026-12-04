@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.camera.view.transform.OutputTransform
 import com.rehasense.app.data.pose.MediaPipePoseDetector
+import com.rehasense.app.data.biomechanics.CameraBiomechanicsProcessor
+import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.repository.PoseDetectionRepository
 import android.util.Size
@@ -37,7 +39,8 @@ class CameraXController(
     private val onPose: (PoseFrame) -> Unit = {},
     private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {},
     private val onPerformance: (InferencePerformance) -> Unit = {},
-    private val mode: VisionCaptureMode = VisionCaptureMode.STANDARD
+    private val mode: VisionCaptureMode = VisionCaptureMode.STANDARD,
+    private val onBiomechanics: (LiveBiomechanicsSnapshot?) -> Unit = {}
 ) : AutoCloseable, PoseDetectionRepository {
     private val session = PoseSessionRepository()
     private val executor = Executors.newSingleThreadExecutor()
@@ -47,7 +50,8 @@ class CameraXController(
         val pose: PoseFrame,
         val metadata: CameraFrame,
         val source: OutputTransform,
-        val performance: InferencePerformance
+        val performance: InferencePerformance,
+        val biomechanics: LiveBiomechanicsSnapshot?
     )
     private val performanceTracker = InferencePerformanceTracker()
     private val delivery = LatestResultDispatcher<PendingPose>(main) { result ->
@@ -61,6 +65,7 @@ class CameraXController(
             onPose(result.pose)
             onPreviewPose(mapped)
             onPerformance(result.performance)
+            onBiomechanics(result.biomechanics)
             session.publish(result.pose)
         }
     }
@@ -72,6 +77,7 @@ class CameraXController(
     private var started = false
     // Only accessed on the single analysis executor.
     private var detector: MediaPipePoseDetector? = null
+    private var biomechanics: CameraBiomechanicsProcessor? = null
 
     override fun observe(onFrame: (PoseFrame) -> Unit, onError: (Throwable) -> Unit): AutoCloseable =
         session.observe(onFrame, onError)
@@ -128,13 +134,19 @@ class CameraXController(
                                 val engine = detector ?: MediaPipePoseDetector(context, mode.minIntervalMs).also { detector = it }
                                 val start = SystemClock.elapsedRealtimeNanos()
                                 val pose = engine.detect(image)
+                                // Every actual inference (including empty poses) enters the motor
+                                // before latest-only UI delivery. Null means intentionally skipped.
+                                val snapshot = if (pose == null || closed.get()) null else {
+                                    val processor = biomechanics ?: CameraBiomechanicsProcessor().also { biomechanics = it }
+                                    processor.process(pose)?.snapshot
+                                }
                                 val end = SystemClock.elapsedRealtimeNanos()
                                 val stats = performanceTracker.record(start, end, engine.lastModelDurationNs)
-                                if (pose != null && stats != null) {
+                                if (!closed.get() && pose != null && stats != null) {
                                     val metadata = CameraFrame(image.width, image.height,
                                         image.imageInfo.rotationDegrees, image.imageInfo.timestamp)
                                     val source = transformFactory.getOutputTransform(image)
-                                    delivery.submit(PendingPose(pose, metadata, source, stats))
+                                    delivery.submit(PendingPose(pose, metadata, source, stats, snapshot))
                                 }
                             }
                         }))
@@ -176,7 +188,12 @@ class CameraXController(
         } finally {
             // Queue cleanup after any in-flight inference; no concurrent native close.
             executor.execute {
-                try { detector?.close() } finally { detector = null }
+                try {
+                    biomechanics?.close()
+                } finally {
+                    biomechanics = null
+                    try { detector?.close() } finally { detector = null }
+                }
             }
             executor.shutdown()
         }

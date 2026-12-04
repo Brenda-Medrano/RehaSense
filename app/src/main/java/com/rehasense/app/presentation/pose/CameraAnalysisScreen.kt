@@ -28,6 +28,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rehasense.app.data.camera.CameraFrame
 import com.rehasense.app.data.camera.CameraXController
+import com.rehasense.app.presentation.biomechanics.BiomechanicalMetricsPanel
+import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.BodyLandmark
 import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.pose.PoseQualityPolicy
@@ -54,11 +56,13 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var pose by remember { mutableStateOf<PoseFrame?>(null) }
     val qualityPolicy = remember { PoseQualityPolicy() }
+    var biomechanics by remember { mutableStateOf<LiveBiomechanicsSnapshot?>(null) }
     var performance by remember { mutableStateOf<InferencePerformance?>(null) }
     var expired by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(VisionCaptureMode.STANDARD) }
     fun clearResults() {
         pose = null; projected = null; frame = null; performance = null; expired = false
+        biomechanics = null
     }
     fun stopCamera() {
         running = false
@@ -76,6 +80,7 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                     expired = true
                     pose = null
                     projected = null
+                    biomechanics = null
                 }
             }
         }
@@ -108,7 +113,8 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
             val controller = CameraXController(context, owner, preview,
                 onPerformance = { performance = it; expired = false },
                 onPreviewPose = { projected = it }, onFrame = { frame = it },
-                onStatus = { status = it }, mode = mode)
+                onStatus = { status = it }, mode = mode,
+                onBiomechanics = { if (running && granted && !expired) biomechanics = it })
             val subscription = controller.observe(
                 onFrame = { pose = it },
                 onError = { error = it.message ?: "Error de procesamiento."; stopCamera() }
@@ -139,6 +145,9 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                     PoseSkeletonOverlay(pose, projected, Modifier.matchParentSize())
                 }
                 Text("Esqueleto: verde = izquierda, azul = derecha, amarillo = conexiones centrales.")
+                Text("Ejercicio: sentadilla (demostración). Al reiniciar la cámara o cambiar la orientación se reinicia el análisis.",
+                    style = MaterialTheme.typography.bodySmall)
+                BiomechanicalMetricsPanel(if (expired) null else biomechanics)
             }
             Text(status)
             Text(if (front) "Cámara frontal" else "Cámara trasera")
@@ -149,7 +158,7 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 val stats = performance
                 if (stats != null && !expired) {
                     Text("Rendimiento de detección", style = MaterialTheme.typography.titleMedium)
-                    Text(String.format(Locale.ROOT, "Modelo: %.1f ms · Procesamiento: %.1f ms",
+                    Text(String.format(Locale.ROOT, "Modelo: %.1f ms · Detección y análisis: %.1f ms",
                         stats.meanModelMs, stats.meanPipelineMs))
                     Text(stats.resultsPerSecond?.let {
                         String.format(Locale.ROOT, "Resultados: %.1f FPS", it)
@@ -201,7 +210,7 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 status = "Preparando cámara…"; running = true
             }, enabled = !running) { Text("Iniciar cámara") }
             OutlinedButton(onClick = { stopCamera() }, enabled = running) { Text("Detener cámara") }
-            OutlinedButton(onClick = { front = !front; clearResults(); error = null }) { Text("Cambiar cámara") }
+            OutlinedButton(onClick = { front = !front; clearResults(); error = null }, enabled = !running) { Text("Cambiar cámara") }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Las imágenes no se guardan ni se envían a Firebase.")
