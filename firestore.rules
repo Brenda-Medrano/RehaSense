@@ -258,14 +258,32 @@ service cloud.firestore {
           covered > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001) && analysisCount(b.activeDurationDifferenceMs,covered));
     }
     // Storage layout 2: header and three immutable parts must be created atomically.
-    // The logical summary schema remains v1.
+    // Logical schema v1 remains readable/writable; v2 adds only a bounded aggregate.
+    function validFusionSummary(f, total) {
+      return analysisKeys(f,['requestedMode','analysisMode','visionOnlyFrames','complementedFrames',
+          'imuOnlyFrames','unavailableFrames','usableImuFrames','endedImuSubscriptions',
+          'peakAssociatedAccelerationIncludingGravity','peakAssociatedSegmentSpeedDegreesPerSecond'])
+        && f.requestedMode in ['CAMERA_ONLY','CAMERA_AND_IMU']
+        && analysisCount(f.visionOnlyFrames,total) && analysisCount(f.complementedFrames,total)
+        && analysisCount(f.imuOnlyFrames,total) && analysisCount(f.unavailableFrames,total)
+        && f.visionOnlyFrames + f.complementedFrames + f.imuOnlyFrames + f.unavailableFrames == total
+        && analysisCount(f.usableImuFrames,total) && f.usableImuFrames >= f.complementedFrames + f.imuOnlyFrames
+        && analysisCount(f.endedImuSubscriptions,200000)
+        && (f.requestedMode != 'CAMERA_ONLY' || (f.usableImuFrames == 0 && f.endedImuSubscriptions == 0))
+        && (f.complementedFrames == 0 ? f.analysisMode == 'CAMERA_ONLY' &&
+          f.peakAssociatedAccelerationIncludingGravity == null && f.peakAssociatedSegmentSpeedDegreesPerSecond == null :
+          f.analysisMode == (f.complementedFrames == total ? 'CAMERA_AND_IMU' : 'CAMERA_WITH_PARTIAL_IMU') &&
+          analysisNumber(f.peakAssociatedAccelerationIncludingGravity,57) && analysisNumber(f.peakAssociatedSegmentSpeedDegreesPerSecond,568));
+    }
     function validAnalysisHeader(s, analysisId) {
       let total = s.acceptedFrames;
       let observedMs = s.observedDurationMs;
-      return analysisKeys(s,['schemaVersion','analysisId','exerciseId','method','observedDurationMs','acceptedFrames',
-          'validFrames','partialFrames','unavailableFrames','completedRepetitions'])
+      let keys = ['schemaVersion','analysisId','exerciseId','method','observedDurationMs','acceptedFrames',
+          'validFrames','partialFrames','unavailableFrames','completedRepetitions'];
+      return s.schemaVersion is int && ((s.schemaVersion == 1 && analysisKeys(s,keys)) ||
+          (s.schemaVersion == 2 && analysisKeys(s,keys.concat(['fusion'])) && validFusionSummary(s.fusion,total)))
         && analysisId.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-        && s.analysisId == analysisId && s.schemaVersion is int && s.schemaVersion == 1
+        && s.analysisId == analysisId
         && s.exerciseId == 'squat_demo' && s.method == 'IMAGE_2D'
         && analysisCount(total,200000) && total > 0 && analysisCount(observedMs,10800000)
         && analysisCount(s.validFrames,total) && analysisCount(s.partialFrames,total) && analysisCount(s.unavailableFrames,total)

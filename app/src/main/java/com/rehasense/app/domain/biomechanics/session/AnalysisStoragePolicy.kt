@@ -4,7 +4,7 @@ import com.rehasense.app.domain.programs.RehabProgram
 import com.rehasense.app.domain.sessions.RehabSessionPolicy
 import kotlin.math.abs
 
-/** Schema v1 accepts only the current 2D demonstration preset; not clinical evidence. */
+/** Schemas v1 and v2 accept only the current 2D demonstration preset; not clinical evidence. */
 object AnalysisStoragePolicy {
     const val EXERCISE_ID = "squat_demo"
     const val MAX_DURATION_MS = 10_800_000L
@@ -30,14 +30,18 @@ object AnalysisStoragePolicy {
     private fun convention(knee: Boolean) = if(knee) "KNEE_FLEXION_FROM_EXTENSION" else "SEGMENT_ANGLE"
 
     fun validPayload(data: Map<*, *>, id: String): Boolean {
-        if(data.keys != rootKeys || !uuid.matches(id) || data["analysisId"] != id ||
-            integer(data["schemaVersion"]) != 1L || data["exerciseId"] != EXERCISE_ID || data["method"] != "IMAGE_2D") return false
+        val version = integer(data["schemaVersion"])
+        if ((version != 1L && version != 2L) ||
+            data.keys != (if (version == 2L) rootKeys + "fusion" else rootKeys) ||
+            !uuid.matches(id) || data["analysisId"] != id ||
+            data["exerciseId"] != EXERCISE_ID || data["method"] != "IMAGE_2D") return false
         val duration = count(data["observedDurationMs"], MAX_DURATION_MS) ?: return false
         val total = count(data["acceptedFrames"], MAX_FRAMES)?.takeIf { it > 0 } ?: return false
         val valid = count(data["validFrames"], total) ?: return false
         val partial = count(data["partialFrames"], total) ?: return false
         val missing = count(data["unavailableFrames"], total) ?: return false
         if(valid+partial == 0L || valid+partial+missing != total || count(data["completedRepetitions"],total)==null) return false
+        if (version == 2L && !StoredFusionSummary.valid(data["fusion"], total)) return false
         val j = data["joints"] as? Map<*, *> ?: return false
         val b = data["bilateral"] as? Map<*, *> ?: return false
         return j.keys == joints && b.keys == pairs &&

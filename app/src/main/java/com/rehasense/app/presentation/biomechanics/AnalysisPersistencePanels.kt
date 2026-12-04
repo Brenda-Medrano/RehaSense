@@ -55,6 +55,7 @@ fun SaveBiomechanicalAnalysisPanel(
         Column(Modifier.padding(16.dp), verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Guardar análisis",style=MaterialTheme.typography.titleMedium)
             Text("Comparte solo el resumen agregado con el fisioterapeuta asignado y autorizado. No registra una sesión terapéutica completada.")
+            if (summary.fusion != null) Text("Incluye el resumen agregado de fuentes y métricas IMU asociadas, si existen. No incluye señales crudas.")
             if(loading || saving) CircularProgressIndicator()
             if(!loading && choices.isEmpty() && !locked) Text("No hay programas confirmados con squat_demo asignado.")
             if(!locked) choices.forEach { plan ->
@@ -136,6 +137,23 @@ private fun StoredAnalysisCard(entry: StoredBiomechanicalAnalysis) {
             Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(entry.savedAtEpochMillis)))
             Text("Repeticiones: ${s["completedRepetitions"]}; intervalo: ${value((s["observedDurationMs"] as Number).toDouble()/1000,"s")}")
             Text("Fotogramas válidos: ${s["validFrames"]}/${s["acceptedFrames"]}; parciales: ${s["partialFrames"]}; sin datos: ${s["unavailableFrames"]}")
+            val fusion = s["fusion"] as? Map<*, *>
+            if (fusion == null) Text("Modalidad: no registrada (análisis anterior o resumen no disponible).")
+            else {
+                val requested = if (fusion["requestedMode"] == "CAMERA_ONLY") "Solo cámara" else "Cámara + sensores"
+                val effective = when (fusion["analysisMode"]) {
+                    "CAMERA_AND_IMU" -> "Cámara + IMU"
+                    "CAMERA_WITH_PARTIAL_IMU" -> "Cámara con IMU parcial"
+                    else -> "Sin asociación IMU"
+                }
+                Text("Modalidad elegida: $requested · Resultado: $effective")
+                Text("Fotogramas complementados: ${fusion["complementedFrames"]}/${s["acceptedFrames"]}; con IMU utilizable: ${fusion["usableImuFrames"]}")
+                Text("Suscripciones IMU finalizadas: ${fusion["endedImuSubscriptions"]}")
+                if (fusion["peakAssociatedSegmentSpeedDegreesPerSecond"] != null) {
+                    Text("Rapidez angular máxima entre segmentos asociados: ${value(fusion["peakAssociatedSegmentSpeedDegreesPerSecond"], "°/s")}")
+                    Text("Magnitud máxima de aceleración (incluye gravedad): ${value(fusion["peakAssociatedAccelerationIncludingGravity"], "m/s²")}")
+                }
+            }
             val labels=mapOf("LEFT_HIP" to "Cadera izquierda","RIGHT_HIP" to "Cadera derecha","LEFT_KNEE" to "Rodilla izquierda",
                 "RIGHT_KNEE" to "Rodilla derecha","LEFT_ANKLE" to "Tobillo izquierdo","RIGHT_ANKLE" to "Tobillo derecho")
             labels.forEach { (k,label) ->

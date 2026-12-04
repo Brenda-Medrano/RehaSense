@@ -43,7 +43,10 @@ data class FusionSessionSummary internal constructor(
     val elapsedDurationMs: Long,
     val completedRepetitions: Int?,
     val coverage: FusionFrameCoverage,
-    val endedImuSubscriptions: Long
+    val endedImuSubscriptions: Long,
+    val usableImuFrames: Long,
+    val peakAssociatedAcceleration: Double?,
+    val peakAssociatedSegmentSpeed: Double?
 ) {
     val analysisMode: SessionAnalysisMode get() = coverage.analysisMode
 }
@@ -67,6 +70,9 @@ class FusionSessionCoordinator(
     private var placement: ImuPlacementSelection? = null
     private var coverage = FusionFrameCoverage()
     private var repetitions: Int? = null
+    private var usableImuFrames = 0L
+    private var peakAcceleration: Double? = null
+    private var peakSpeed: Double? = null
     private var lastFrameEvaluationMs: Long = startedElapsedMs
     private var finished: FusionSessionSummary? = null
 
@@ -99,6 +105,11 @@ class FusionSessionCoordinator(
         val analysis = sources.analysisSnapshot(evaluatedElapsedMs, evidence, placement)
         repetitions = completedRepetitions
         coverage = coverage.including(analysis.sources)
+        if (analysis.independentImu != null) usableImuFrames++
+        analysis.associatedImu?.let {
+            peakAcceleration = maxOf(peakAcceleration ?: it.accelerationMagnitude, it.accelerationMagnitude)
+            peakSpeed = maxOf(peakSpeed ?: it.segmentAngularSpeedDegreesPerSecond, it.segmentAngularSpeedDegreesPerSecond)
+        }
         lastFrameEvaluationMs = evaluatedElapsedMs
         analysis
     }
@@ -116,7 +127,7 @@ class FusionSessionCoordinator(
         finished?.let { return@synchronized it }
         require(nowElapsedMs >= lastFrameEvaluationMs)
         FusionSessionSummary(requestedMode, nowElapsedMs - startedElapsedMs, repetitions,
-            coverage, sources.endedSubscriptionCount()).also {
+            coverage, sources.endedSubscriptionCount(), usableImuFrames, peakAcceleration, peakSpeed).also {
             finished = it
             evidence = null; placement = null
             sources.seal()

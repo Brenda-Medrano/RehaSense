@@ -69,12 +69,17 @@ class FusionSessionCoordinatorTest {
         val summary = f.coordinator.finish(1100)
         check(summary.completedRepetitions == 4 && summary.coverage.complemented == 1L && summary.coverage.visionOnly == 2L)
         check(summary.analysisMode == SessionAnalysisMode.CAMERA_WITH_PARTIAL_IMU)
+        check(summary.usableImuFrames == 2L)
+        check(summary.peakAssociatedSegmentSpeed == 20.0)
+        check(kotlin.math.abs(checkNotNull(summary.peakAssociatedAcceleration) - kotlin.math.sqrt(4.0 + 9.81 * 9.81)) < 1e-8)
     }
     @Test fun noEvidenceDoesNotCountIndependentImuAsComplement() {
         val f = Fixture(); val imu = checkNotNull(f.sources.beginImu("device")); series(f, imu)
         val r = f.coordinator.recordFrame(f.camera, frame(1020), 0, 1050, 1050)
         check(r?.independentImu != null && r.associatedImu == null)
-        check(f.coordinator.finish(1060).coverage.complemented == 0L)
+        val summary = f.coordinator.finish(1060)
+        check(summary.coverage.complemented == 0L && summary.usableImuFrames == 1L)
+        check(summary.peakAssociatedAcceleration == null && summary.peakAssociatedSegmentSpeed == null)
     }
     @Test fun repeatedPollsDoNotInflateCoverage() {
         val f = Fixture(); prepareHybrid(f)

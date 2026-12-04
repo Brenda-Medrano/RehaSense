@@ -1,6 +1,6 @@
 package com.rehasense.app.domain.biomechanics.session
 
-/** Layout v2 of the aggregate (summary schema remains v1). Pure Kotlin, no SDK dependency. */
+/** Layout v2 of the aggregate (logical summary schema v1 or v2). Pure Kotlin, no SDK dependency. */
 internal object AnalysisDocumentCodec {
     val partIds = listOf("HIP", "KNEE", "ANKLE")
     data class Encoded(val header: Map<String, Any?>, val parts: Map<String, Map<String, Any?>>)

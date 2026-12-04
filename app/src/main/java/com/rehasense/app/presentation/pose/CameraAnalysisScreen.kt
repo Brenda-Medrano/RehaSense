@@ -113,8 +113,13 @@ fun CameraAnalysisScreen(
         val accepted = controller.finishAnalysis { summary ->
             if (summaryRequest === request) {
                 summaryRequest = null
-                finalSummary = summary
-                finalFusion = coordinator?.let { sealFusion(it) }
+                val fusion = coordinator?.let { sealFusion(it) }
+                finalFusion = fusion
+                val enriched = if (summary != null && fusion != null) summary.withFusion(fusion) else null
+                finalSummary = enriched ?: summary
+                if (summary != null && enriched == null) {
+                    finalMessage = "No se pudo asociar el resumen de fuentes. Solo se guardará el análisis visual."
+                }
                 if (activeFusion === coordinator) activeFusion = null
                 if (summary == null) finalMessage = "No hubo mediciones válidas para resumir."
             }
