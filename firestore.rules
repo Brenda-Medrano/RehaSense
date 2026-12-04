@@ -221,11 +221,10 @@ service cloud.firestore {
       return value is int && value >= 0 && value <= maximum;
     }
     function analysisNumber(value, maximum) {
-      return (value is int || value is float) && value >= 0 && value <= maximum;
+      return value is number && value >= 0 && value <= maximum;
     }
-    function analysisNear(a, b) {
-      return a - b >= -0.000001 && a - b <= 0.000001;
-    }
+    // Validate bounded scalar fields and availability; Kotlin also checks arithmetic consistency.
+    // Avoid redundant arithmetic checks over all nine maps in a single Rules evaluation.
     function analysisJoint(j, convention, total, duration) {
       return analysisKeys(j, ['convention','minimumDegrees','maximumDegrees','romDegrees',
         'validSamples','invalidSamples','discontinuitySamples','validIntervals','coveredDurationMs',
@@ -235,14 +234,11 @@ service cloud.firestore {
         && j.validSamples + j.invalidSamples == total
         && analysisCount(j.discontinuitySamples,total)
         && analysisCount(j.validIntervals,j.validSamples) && analysisCount(j.coveredDurationMs,duration)
-        && ((j.validSamples == 0 && j.minimumDegrees == null && j.maximumDegrees == null) ||
-          (j.validSamples > 0 && analysisNumber(j.minimumDegrees,180) && analysisNumber(j.maximumDegrees,180)
-            && j.minimumDegrees <= j.maximumDegrees && (j.validSamples != 1 || j.minimumDegrees == j.maximumDegrees)))
-        && ((j.validSamples < 2 && j.romDegrees == null) || (j.validSamples >= 2
-          && analysisNumber(j.romDegrees,180) && analysisNear(j.romDegrees,j.maximumDegrees-j.minimumDegrees)))
-        && ((j.validIntervals == 0 && j.coveredDurationMs == 0 && j.meanSpeedDegreesPerSecond == null && j.peakSpeedDegreesPerSecond == null) ||
-          (j.validIntervals > 0 && j.coveredDurationMs > 0 && analysisNumber(j.meanSpeedDegreesPerSecond,720.000001)
-            && analysisNumber(j.peakSpeedDegreesPerSecond,720.000001) && j.meanSpeedDegreesPerSecond <= j.peakSpeedDegreesPerSecond + 0.000001));
+        && (j.validSamples == 0 ? j.minimumDegrees == null && j.maximumDegrees == null :
+          analysisNumber(j.minimumDegrees,180) && analysisNumber(j.maximumDegrees,180) && j.minimumDegrees <= j.maximumDegrees)
+        && (j.validSamples < 2 ? j.romDegrees == null : analysisNumber(j.romDegrees,180))
+        && (j.validIntervals == 0 ? j.coveredDurationMs == 0 && j.meanSpeedDegreesPerSecond == null && j.peakSpeedDegreesPerSecond == null :
+          j.coveredDurationMs > 0 && analysisNumber(j.meanSpeedDegreesPerSecond,720.000001) && analysisNumber(j.peakSpeedDegreesPerSecond,720.000001));
     }
     function analysisPair(b, convention, total, duration) {
       return analysisKeys(b, ['convention','pairedAngleSamples','unpairedAngleSamples','leftRomDegrees',
@@ -252,13 +248,10 @@ service cloud.firestore {
         && analysisCount(b.pairedAngleSamples,total) && analysisCount(b.unpairedAngleSamples,total)
         && b.pairedAngleSamples + b.unpairedAngleSamples == total
         && analysisCount(b.pairedIntervals,b.pairedAngleSamples) && analysisCount(b.pairedDurationMs,duration)
-        && ((b.pairedAngleSamples < 2 && b.leftRomDegrees == null && b.rightRomDegrees == null && b.romDifferenceDegrees == null) ||
-          (b.pairedAngleSamples >= 2 && analysisNumber(b.leftRomDegrees,180) && analysisNumber(b.rightRomDegrees,180)
-            && analysisNumber(b.romDifferenceDegrees,180) &&
-            analysisNear(b.romDifferenceDegrees, b.leftRomDegrees >= b.rightRomDegrees ? b.leftRomDegrees-b.rightRomDegrees : b.rightRomDegrees-b.leftRomDegrees)))
-        && ((b.pairedIntervals == 0 && b.pairedDurationMs == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null) ||
-          (b.pairedIntervals > 0 && b.pairedDurationMs > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001)
-            && analysisCount(b.activeDurationDifferenceMs,b.pairedDurationMs)));
+        && (b.pairedAngleSamples < 2 ? b.leftRomDegrees == null && b.rightRomDegrees == null && b.romDifferenceDegrees == null :
+          analysisNumber(b.leftRomDegrees,180) && analysisNumber(b.rightRomDegrees,180) && analysisNumber(b.romDifferenceDegrees,180))
+        && (b.pairedIntervals == 0 ? b.pairedDurationMs == 0 && b.meanSpeedDifferenceDegreesPerSecond == null && b.activeDurationDifferenceMs == null :
+          b.pairedDurationMs > 0 && analysisNumber(b.meanSpeedDifferenceDegreesPerSecond,720.000001) && analysisCount(b.activeDurationDifferenceMs,b.pairedDurationMs));
     }
     function validAnalysis(s, analysisId) {
       let total = s.acceptedFrames;

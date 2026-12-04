@@ -41,6 +41,7 @@ fun SaveBiomechanicalAnalysisPanel(
     val scope=rememberCoroutineScope()
     LaunchedEffect(reload) {
         loading=true; choices=emptyList(); message=null
+        if(!locked) selected=null
         try {
             choices=withTimeout(20000) { programs.listForPatient(uid) }
                 .filter { AnalysisStoragePolicy.eligible(it,uid,summary.exerciseId) }

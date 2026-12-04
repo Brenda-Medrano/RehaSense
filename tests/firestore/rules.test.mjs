@@ -525,3 +525,13 @@ test('S4 P12-B other linked therapist and unverified assigned therapist cannot r
   await assertFails(getDoc(analysis(env.authenticatedContext('physio-2').firestore())));
   await assertFails(getDoc(analysis(professional())));
 });
+
+test('S4 P12-B accepts nonempty ROM and speed intervals in all joints and pairs', async () => {
+  await setupAnalysis(); const data=aggregate(); const s=data.summary;
+  s.observedDurationMs=100; s.acceptedFrames=2; s.validFrames=2;
+  for(const j of Object.values(s.joints)) Object.assign(j,{minimumDegrees:10,maximumDegrees:20,romDegrees:10,
+    validSamples:2,validIntervals:1,coveredDurationMs:100,meanSpeedDegreesPerSecond:100,peakSpeedDegreesPerSecond:100});
+  for(const b of Object.values(s.bilateral)) Object.assign(b,{pairedAngleSamples:2,leftRomDegrees:10,rightRomDegrees:10,
+    romDifferenceDegrees:0,pairedIntervals:1,pairedDurationMs:100,meanSpeedDifferenceDegreesPerSecond:0,activeDurationDifferenceMs:0});
+  await assertSucceeds(setDoc(analysis(patient()),data));
+});
