@@ -7,6 +7,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import com.rehasense.app.domain.biomechanics.session.AnalysisDocumentCodec
 import com.rehasense.app.domain.biomechanics.session.AnalysisStoragePolicy
 import com.rehasense.app.domain.biomechanics.session.BiomechanicalSessionSummary
 import com.rehasense.app.domain.biomechanics.session.toStorageFields
@@ -26,33 +27,14 @@ class FirebaseBiomechanicalAnalysisRepository(
     private fun parent(patientUid: String, programId: String) = firestore.collection("rehabilitation_programs")
         .document(patientUid).collection("items").document(programId)
     private fun confirmed(doc: DocumentSnapshot) = doc.exists() && !doc.metadata.isFromCache && !doc.metadata.hasPendingWrites()
-    private val partIds = listOf("HIP", "KNEE", "ANKLE")
+    private val partIds = AnalysisDocumentCodec.partIds
     private fun part(ref: DocumentReference, id: String) = ref.collection("parts").document(id)
-    private fun split(fields: Map<String, Any?>, id: String): Map<String, Any?> {
-        val joints = fields.getValue("joints") as Map<*, *>
-        val bilateral = fields.getValue("bilateral") as Map<*, *>
-        return mapOf("joints" to mapOf("LEFT_$id" to joints["LEFT_$id"], "RIGHT_$id" to joints["RIGHT_$id"]),
-            "bilateral" to mapOf(id to bilateral[id]))
-    }
     private fun join(doc: DocumentSnapshot, parts: List<DocumentSnapshot>, patientUid: String, programId: String): Map<String, Any?>? {
         if (!doc.exists() || doc.data?.keys != setOf("patientUid","programId","savedAt","layoutVersion","summary") ||
             doc.getString("patientUid") != patientUid || doc.getString("programId") != programId || doc.getLong("layoutVersion") != 2L) return null
         val header = doc.get("summary") as? Map<*, *> ?: return null
-        if (header.keys.any { it !is String } || "joints" in header || "bilateral" in header || parts.map { it.id } != partIds) return null
-        val joints = mutableMapOf<String, Any?>()
-        val bilateral = mutableMapOf<String, Any?>()
-        for (entry in parts) {
-            val id = entry.id
-            if (!entry.exists() || entry.data?.keys != setOf("joints", "bilateral")) return null
-            val j = entry.get("joints") as? Map<*, *> ?: return null
-            val b = entry.get("bilateral") as? Map<*, *> ?: return null
-            if (j.keys != setOf("LEFT_$id", "RIGHT_$id") || b.keys != setOf(id)) return null
-            joints["LEFT_$id"] = j["LEFT_$id"]
-            joints["RIGHT_$id"] = j["RIGHT_$id"]
-            bilateral[id] = b[id]
-        }
-        val full = header.entries.associate { (k,v) -> k as String to v } + mapOf("joints" to joints, "bilateral" to bilateral)
-        return full.takeIf { AnalysisStoragePolicy.validPayload(it, doc.id) }
+        if (parts.map { it.id } != partIds || parts.any { !it.exists() || it.data == null }) return null
+        return AnalysisDocumentCodec.decode(header, parts.associate { it.id to checkNotNull(it.data) }, doc.id)
     }
     private suspend fun map(doc: DocumentSnapshot, uid: String, patientUid: String, programId: String): StoredBiomechanicalAnalysis? {
         if (!confirmed(doc)) return null
@@ -68,8 +50,8 @@ class FirebaseBiomechanicalAnalysisRepository(
     override suspend fun save(uid: String, program: RehabProgram, summary: BiomechanicalSessionSummary): StoredBiomechanicalAnalysis {
         requireSession(uid)
         val fields=summary.toStorageFields()
-        require(AnalysisStoragePolicy.eligible(program,uid,summary.exerciseId) &&
-            AnalysisStoragePolicy.validPayload(fields,summary.analysisId)) { "Análisis o programa incompatible" }
+        require(AnalysisStoragePolicy.eligible(program,uid,summary.exerciseId)) { "Análisis o programa incompatible" }
+        val encoded = AnalysisDocumentCodec.encode(fields, summary.analysisId)
         val parentRef=parent(uid,program.id)
         val ref=parentRef.collection("biomechanical_analyses").document(summary.analysisId)
         firestore.runTransaction { tx ->
@@ -85,8 +67,8 @@ class FirebaseBiomechanicalAnalysisRepository(
             } else {
                 tx.set(ref,mapOf("patientUid" to uid,"programId" to program.id,
                     "savedAt" to FieldValue.serverTimestamp(),"layoutVersion" to 2,
-                    "summary" to (fields - setOf("joints", "bilateral"))))
-                partIds.forEach { id -> tx.set(part(ref, id), split(fields, id)) }
+                    "summary" to encoded.header))
+                partIds.forEach { id -> tx.set(part(ref, id), encoded.parts.getValue(id)) }
             }
             ref.id
         }.awaitFirebaseTask()
