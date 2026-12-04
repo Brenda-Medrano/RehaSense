@@ -13,7 +13,8 @@ import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.pose.WorldPosition
 
 /** Create, invoke and close on the same camera analysis executor. No image is retained by this class. */
-internal class MediaPipePoseDetector(context: Context) : AutoCloseable {
+internal class MediaPipePoseDetector(context: Context, private val minIntervalMs: Long = 100L) : AutoCloseable {
+    init { require(minIntervalMs > 0) }
     private val detector = PoseLandmarker.createFromOptions(context.applicationContext,
         PoseLandmarker.PoseLandmarkerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker_lite.task").build())
@@ -31,7 +32,7 @@ internal class MediaPipePoseDetector(context: Context) : AutoCloseable {
     fun detect(image: ImageProxy): PoseFrame? {
         lastModelDurationNs = null
         val timestamp = image.imageInfo.timestamp / 1_000_000L
-        if (timestamp <= lastTimestamp || (lastTimestamp >= 0 && timestamp - lastTimestamp < 100L)) return null
+        if (timestamp <= lastTimestamp || (lastTimestamp >= 0 && timestamp - lastTimestamp < minIntervalMs)) return null
         lastTimestamp = timestamp
         val original = image.toBitmap()
         val rotated = try {

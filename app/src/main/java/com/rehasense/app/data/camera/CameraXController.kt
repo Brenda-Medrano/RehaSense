@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.camera.view.transform.OutputTransform
 import com.rehasense.app.data.pose.MediaPipePoseDetector
 import com.rehasense.app.domain.pose.PoseFrame
+import com.rehasense.app.domain.repository.PoseDetectionRepository
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -32,11 +33,13 @@ class CameraXController(
     private val view: PreviewView,
     private val onFrame: (CameraFrame) -> Unit,
     private val onStatus: (String) -> Unit,
-    private val onError: (String) -> Unit,
+    private val onError: (String) -> Unit = {},
     private val onPose: (PoseFrame) -> Unit = {},
     private val onPreviewPose: (PreviewPoseFrame?) -> Unit = {},
-    private val onPerformance: (InferencePerformance) -> Unit = {}
-) : AutoCloseable {
+    private val onPerformance: (InferencePerformance) -> Unit = {},
+    private val mode: VisionCaptureMode = VisionCaptureMode.STANDARD
+) : AutoCloseable, PoseDetectionRepository {
+    private val session = PoseSessionRepository()
     private val executor = Executors.newSingleThreadExecutor()
     private val main = ContextCompat.getMainExecutor(context)
     private val closed = AtomicBoolean(false)
@@ -58,6 +61,7 @@ class CameraXController(
             onPose(result.pose)
             onPreviewPose(mapped)
             onPerformance(result.performance)
+            session.publish(result.pose)
         }
     }
     private var provider: ProcessCameraProvider? = null
@@ -69,11 +73,25 @@ class CameraXController(
     // Only accessed on the single analysis executor.
     private var detector: MediaPipePoseDetector? = null
 
+    override fun observe(onFrame: (PoseFrame) -> Unit, onError: (Throwable) -> Unit): AutoCloseable =
+        session.observe(onFrame, onError)
+
+    private fun fail(message: String) {
+        if (closed.get()) return
+        try { session.fail(IllegalStateException(message)) }
+        finally {
+            try { onError(message) } finally { close() }
+        }
+    }
+
     fun start(front: Boolean) {
         check(!started && !closed.get())
         started = true
         onStatus("Abriendo cámara…")
-        val future = ProcessCameraProvider.getInstance(context)
+        val future = try { ProcessCameraProvider.getInstance(context) } catch (error: Exception) {
+            fail("No se pudo inicializar la cámara.")
+            return
+        }
         future.addListener({
             if (!closed.get()) {
                 try {
@@ -81,8 +99,7 @@ class CameraXController(
                     provider = p
                     val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                     if (!p.hasCamera(selector)) {
-                        onError("La cámara seleccionada no está disponible.")
-                        close()
+                        fail("La cámara seleccionada no está disponible.")
                     } else {
                         val rotation = view.display?.rotation ?: android.view.Surface.ROTATION_0
                         val pv = Preview.Builder().setTargetRotation(rotation).build()
@@ -90,7 +107,7 @@ class CameraXController(
                             .setTargetRotation(rotation)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
-                                ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                                ResolutionStrategy(Size(mode.width, mode.height), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
                             ).build()).build()
                         preview = pv
                         analysis = an
@@ -105,10 +122,10 @@ class CameraXController(
                                 main.execute { if (!closed.get()) onFrame(frame) }
                             }
                         }, {
-                            main.execute { if (!closed.get()) { onError("Error al procesar el fotograma con MediaPipe."); close() } }
+                            main.execute { fail("Error al procesar el fotograma con MediaPipe.") }
                         }, onImage = { image ->
                             if (!closed.get()) {
-                                val engine = detector ?: MediaPipePoseDetector(context).also { detector = it }
+                                val engine = detector ?: MediaPipePoseDetector(context, mode.minIntervalMs).also { detector = it }
                                 val start = SystemClock.elapsedRealtimeNanos()
                                 val pose = engine.detect(image)
                                 val end = SystemClock.elapsedRealtimeNanos()
@@ -130,8 +147,7 @@ class CameraXController(
                         val listener = Observer<CameraState> { value ->
                             if (!closed.get() && value != null) {
                                 if (value.error != null) {
-                                    onError("Error de cámara (${value.error?.code}).")
-                                    close()
+                                    fail("Error de cámara (${value.error?.code}).")
                                 } else {
                                     onStatus(if (value.type == CameraState.Type.OPEN) "Cámara activa" else "Cámara: ${value.type}")
                                 }
@@ -142,8 +158,7 @@ class CameraXController(
                         state.observe(owner, listener)
                     }
                 } catch (error: Exception) {
-                    onError("No se pudo abrir la cámara.")
-                    close()
+                    fail("No se pudo abrir la cámara.")
                 }
             }
         }, main)
@@ -151,6 +166,7 @@ class CameraXController(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        session.close()
         delivery.close()
         observer?.let { cameraState?.removeObserver(it) }
         analysis?.clearAnalyzer()
