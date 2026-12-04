@@ -31,6 +31,8 @@ import com.rehasense.app.data.camera.CameraXController
 import com.rehasense.app.presentation.biomechanics.BiomechanicalMetricsPanel
 import com.rehasense.app.presentation.biomechanics.LiveBiomechanicsSnapshot
 import com.rehasense.app.domain.pose.BodyLandmark
+import com.rehasense.app.domain.biomechanics.session.BiomechanicalSessionSummary
+import com.rehasense.app.presentation.biomechanics.FinalBiomechanicsSummaryPanel
 import com.rehasense.app.domain.pose.PoseFrame
 import com.rehasense.app.domain.pose.PoseQualityPolicy
 import com.rehasense.app.domain.pose.PoseQualityState
@@ -60,15 +62,45 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
     var performance by remember { mutableStateOf<InferencePerformance?>(null) }
     var expired by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(VisionCaptureMode.STANDARD) }
+    var activeController by remember { mutableStateOf<CameraXController?>(null) }
+    var summaryRequest by remember { mutableStateOf<Any?>(null) }
+    var finalSummary by remember { mutableStateOf<BiomechanicalSessionSummary?>(null) }
+    var finalMessage by remember { mutableStateOf<String?>(null) }
     fun clearResults() {
         pose = null; projected = null; frame = null; performance = null; expired = false
         biomechanics = null
     }
-    fun stopCamera() {
+    fun stopCamera(keepFinalization: Boolean = false) {
+        if (!keepFinalization) {
+            summaryRequest = null; finalSummary = null; finalMessage = null
+        }
         running = false
         clearResults()
         previewSize = IntSize.Zero
         status = "Cámara detenida"
+    }
+    fun finishCamera() {
+        val controller = activeController
+        if (controller == null) {
+            stopCamera()
+            finalMessage = "No hay un análisis disponible."
+            return
+        }
+        val request = Any()
+        summaryRequest = request
+        finalSummary = null; finalMessage = null
+        val accepted = controller.finishAnalysis { summary ->
+            if (summaryRequest === request) {
+                summaryRequest = null
+                finalSummary = summary
+                if (summary == null) finalMessage = "No hubo mediciones válidas para resumir."
+            }
+        }
+        stopCamera(keepFinalization = true)
+        if (!accepted) {
+            summaryRequest = null
+            finalMessage = "El análisis ya estaba cerrado."
+        }
     }
     LaunchedEffect(running, granted, front, previewSize, orientation, owner) {
         if (running && granted) {
@@ -101,7 +133,10 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
             }
         }
         owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
+        onDispose {
+            summaryRequest = null
+            owner.lifecycle.removeObserver(observer)
+        }
     }
     val preview = remember(context) { PreviewView(context).apply {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -119,8 +154,10 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 onFrame = { pose = it },
                 onError = { error = it.message ?: "Error de procesamiento."; stopCamera() }
             )
+            activeController = controller
             controller.start(front)
             onDispose {
+                if (activeController === controller) activeController = null
                 try { subscription.close() } finally {
                     try { controller.close() } finally { clearResults() }
                 }
@@ -206,12 +243,16 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
                 mode = if (mode == VisionCaptureMode.STANDARD) VisionCaptureMode.LOW_LOAD else VisionCaptureMode.STANDARD
             }, enabled = !running) { Text("Cambiar modo de procesamiento") }
             Button(onClick = {
+                summaryRequest = null; finalSummary = null; finalMessage = null
                 error = null; clearResults(); previewSize = IntSize.Zero
                 status = "Preparando cámara…"; running = true
-            }, enabled = !running) { Text("Iniciar cámara") }
-            OutlinedButton(onClick = { stopCamera() }, enabled = running) { Text("Detener cámara") }
+            }, enabled = !running && summaryRequest == null) { Text("Iniciar cámara") }
+            OutlinedButton(onClick = { finishCamera() }, enabled = running) { Text("Finalizar análisis") }
             OutlinedButton(onClick = { front = !front; clearResults(); error = null }, enabled = !running) { Text("Cambiar cámara") }
         }
+        if (summaryRequest != null) Text("Preparando resumen final…")
+        finalMessage?.let { Text(it) }
+        finalSummary?.let { FinalBiomechanicsSummaryPanel(it) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Las imágenes no se guardan ni se envían a Firebase.")
     }
