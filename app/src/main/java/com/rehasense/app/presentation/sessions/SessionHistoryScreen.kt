@@ -35,7 +35,8 @@ fun SessionHistoryScreen(
     uid: String,
     therapist: Boolean,
     viewModel: SessionHistoryViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    analysisRepository: com.rehasense.app.domain.repository.BiomechanicalAnalysisRepository? = null
 ) {
     val state by viewModel.state.collectAsState()
     var duration by remember(uid) { mutableStateOf("20") }
@@ -95,6 +96,9 @@ fun SessionHistoryScreen(
                                 RehabSessionPolicy.validDuration(duration.toIntOrNull() ?: 0)
                         ) { Text(if (state.isSaving) "Confirmando…" else "Registrar sesión realizada") }
                         if (state.isSaving) CircularProgressIndicator()
+                    }
+                    if(analysisRepository != null) {
+                        com.rehasense.app.presentation.biomechanics.BiomechanicalHistoryPanel(uid,activeProgram,analysisRepository)
                     }
                     Text("Sesiones confirmadas", style = MaterialTheme.typography.titleMedium)
                     if (state.sessions.isEmpty()) Text("Aún no existen sesiones registradas para este programa.")

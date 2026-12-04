@@ -43,7 +43,12 @@ import com.rehasense.app.data.camera.PoseResultFreshness
 import com.rehasense.app.data.camera.VisionCaptureMode
 
 @Composable
-fun CameraAnalysisScreen(onBack: () -> Unit) {
+fun CameraAnalysisScreen(
+    onBack: () -> Unit,
+    uid: String? = null,
+    programs: com.rehasense.app.domain.repository.RehabProgramRepository? = null,
+    analysisRepository: com.rehasense.app.domain.repository.BiomechanicalAnalysisRepository? = null
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val orientation = LocalConfiguration.current.orientation
@@ -252,7 +257,12 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
         }
         if (summaryRequest != null) Text("Preparando resumen final…")
         finalMessage?.let { Text(it) }
-        finalSummary?.let { FinalBiomechanicsSummaryPanel(it) }
+        finalSummary?.let {
+            FinalBiomechanicsSummaryPanel(it)
+            if(uid != null && programs != null && analysisRepository != null) {
+                com.rehasense.app.presentation.biomechanics.SaveBiomechanicalAnalysisPanel(uid,it,programs,analysisRepository)
+            }
+        }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text("Las imágenes no se guardan ni se envían a Firebase.")
     }
