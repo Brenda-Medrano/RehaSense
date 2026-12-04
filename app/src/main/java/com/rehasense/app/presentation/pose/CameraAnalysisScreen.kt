@@ -109,6 +109,7 @@ fun CameraAnalysisScreen(onBack: () -> Unit) {
             frame?.let { Text("Fotograma recibido: ${it.width} × ${it.height}; rotación ${it.rotationDegrees}°; tiempo ${it.timestampMs} ms") }
             if (running) {
                 val current = pose
+                LowerBodyQualityPanel(LowerBodyGuidance.evaluate(current, projected, previewSize.width, previewSize.height))
                 val mapped = projected?.takeIf { it.timestampMs == current?.timestampMs &&
                     it.width == previewSize.width && it.height == previewSize.height }
                 if (mapped == null) Text("Transformación de vista no disponible")
