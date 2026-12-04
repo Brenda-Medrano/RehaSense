@@ -36,6 +36,8 @@ class FusionSources(
 ) {
     val imuRequested: Boolean get() = requestedMode.imuRequested
 
+    private var sealed = false
+    private var endedImuSubscriptions = 0L
     private var cameraToken: CameraSourceToken? = null
     private var vision: VisionFusionObservation? = null
     private var visionIngress: Long? = null
@@ -47,8 +49,11 @@ class FusionSources(
     private val temporal = TemporalSynchronizer()
     private val signals = ImuSignalPreprocessor(preprocessing)
 
-    @Synchronized fun beginCamera(): CameraSourceToken = CameraSourceToken(UUID.randomUUID().toString()).also {
-        cameraToken = it; vision = null; visionIngress = null
+    @Synchronized fun beginCamera(): CameraSourceToken {
+        check(!sealed) { "Session sources are closed" }
+        return CameraSourceToken(UUID.randomUUID().toString()).also {
+            cameraToken = it; vision = null; visionIngress = null
+        }
     }
 
     @Synchronized fun endCamera(token: CameraSourceToken) {
@@ -68,7 +73,7 @@ class FusionSources(
 
     /** Called only after the real GATT subscription succeeds. No token in camera-only mode. */
     @Synchronized fun beginImu(deviceId: String): ImuSourceToken? {
-        if (!requestedMode.imuRequested || deviceId.isBlank()) return null
+        if (sealed || !requestedMode.imuRequested || deviceId.isBlank()) return null
         return ImuSourceToken(deviceId, UUID.randomUUID().toString()).also {
             imuToken = it; imuNode = null; imu = null; imuEventTime = null
             imuState = ImuDataQuality.WAITING_FOR_DATA
@@ -78,6 +83,7 @@ class FusionSources(
 
     @Synchronized fun endImu(token: ImuSourceToken) {
         if (imuToken !== token) return
+        endedImuSubscriptions++
         imuToken = null; imuNode = null; imu = null; imuEventTime = null
         imuState = ImuDataQuality.DISCONNECTED
         temporal.clear(); signals.clear()
@@ -110,6 +116,20 @@ class FusionSources(
             temporal.clear(); signals.clear()
         }
         return true
+    }
+
+    /** Count ended accepted subscriptions, not physical disconnections inferred from packets. */
+    @Synchronized internal fun endedSubscriptionCount(): Long = endedImuSubscriptions
+
+    /** Final session boundary: late callbacks and new GATT subscriptions cannot revive it.
+     * Normal final cleanup does not count as an interruption. The owner still closes Android resources.
+     */
+    @Synchronized internal fun seal() {
+        sealed = true
+        cameraToken = null; vision = null; visionIngress = null
+        imuToken = null; imuNode = null; imu = null; imuEventTime = null
+        imuState = ImuDataQuality.DISCONNECTED
+        temporal.clear(); signals.clear()
     }
 
     /** A malformed packet is not a zero-valued reading. A subsequent good packet recovers. */
